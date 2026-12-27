@@ -1,0 +1,113 @@
+import { TEAMS, pickKits } from './sim/teams.js';
+import { DIFFICULTY, HALF_L, HALF_W } from './sim/constants.js';
+import { CAMERAS } from './render/view.js';
+
+const $ = (s) => document.querySelector(s);
+const GLYPH = { pad: { pass: '✕', shoot: '○', lob: '□', through: '△', l1: 'L1', r1: 'R1', l2: 'L2', r2: 'R2', move: 'LS', rs: 'RS', pause: 'Options', camera: 'Create' }, keys: { pass: 'J', shoot: 'K', lob: 'H', through: 'U', l1: 'Space', r1: 'L', l2: 'O', r2: 'Shift', move: 'WASD', rs: 'pad only', pause: 'Esc', camera: 'C' } };
+const LENGTHS = [120, 180, 300, 360];
+
+export class UI {
+  constructor(app) {
+    this.app = app; this.menu = $('#menu'); this.sel = 0; this.rows = []; this.radar = $('#radar').getContext('2d');
+    this.opts = { home: 0, away: 1, level: 'normal', half: 180, cam: 0, sound: true, offside: true };
+    try { Object.assign(this.opts, JSON.parse(localStorage.getItem('terrace-xi') || '{}')); } catch { /* storage unavailable */ }
+    if (!TEAMS[this.opts.home] || !TEAMS[this.opts.away] || !DIFFICULTY[this.opts.level] || !CAMERAS[this.opts.cam] || !LENGTHS.includes(this.opts.half)) Object.assign(this.opts, { home: 0, away: 1, level: 'normal', cam: 0, half: 180 });
+  }
+  save() { try { localStorage.setItem('terrace-xi', JSON.stringify(this.opts)); } catch { /* fine */ } }
+  glyph(k) { return `<kbd>${GLYPH[this.app.input.pad ? 'pad' : 'keys'][k]}</kbd>`; }
+
+  // ---------------------------------------------------------------- menus
+  show(html, rows, veil = true, back = null) {
+    this.rows = rows; this.back = back; this.sel = Math.min(this.sel, rows.length - 1);
+    this.menu.className = veil ? 'veil' : '';
+    this.menu.innerHTML = `<div class="panel">${html}<div id="rows"></div><div class="pad"></div></div>`;
+    this.draw();
+  }
+  hide() { this.menu.innerHTML = ''; this.menu.className = ''; this.rows = []; this.screen = null; }
+  draw() {
+    const box = $('#rows'); if (!box) return;
+    box.innerHTML = this.rows.map((r, i) => `<button type="button" class="row ${r.go ? 'go' : ''} ${i === this.sel ? 'sel' : ''}">${r.go ? r.label : `<span>${r.label}</span><div><em>◀</em>${r.kit ? `<i class="kit" style="background:linear-gradient(90deg,${r.kit()[0]} 50%,${r.kit()[1]} 50%)"></i>` : ''}<b>${r.value()}</b><em>▶</em></div>`}</button>`).join('');
+    [...box.children].forEach((el, i) => {
+      el.onmousemove = () => { if (this.sel !== i) { this.sel = i; [...box.children].forEach((e, k) => e.classList.toggle('sel', k === i)); } };
+      el.onclick = (e) => { this.sel = i; const r = this.rows[i]; if (r.go) this.app.sound.start(), r.go(); else { r.change(e.target === el.querySelector('em') ? -1 : 1); this.save(); this.draw(); } };
+    });
+    this.padLine();
+  }
+  padLine() {
+    const p = $('.pad'); if (!p) return; const on = !!this.app.input.pad;
+    p.className = on ? 'pad ok' : 'pad';
+    p.textContent = on ? 'Controller connected. ✕ selects, ○ goes back.' : 'No controller found. Plug in or pair your PS5 controller, then press any button. The keyboard works too.';
+  }
+  update() {
+    const i = this.app.input, u = i.ui;
+    if (!!i.pad !== this.hadPad) { this.hadPad = !!i.pad; this.padLine(); if (this.screen === 'controls') this.controls(this.from); }
+    if (!this.rows.length) return;
+    const r = this.rows[this.sel];
+    if (i.nav === 'up' || i.nav === 'down') { this.sel = (this.sel + (i.nav === 'up' ? -1 : 1) + this.rows.length) % this.rows.length; this.draw(); } else if ((i.nav === 'left' || i.nav === 'right') && r.change) { r.change(i.nav === 'left' ? -1 : 1); this.save(); this.draw(); }
+    if (u.pass || u.ok) { this.app.sound.start(); if (r.go) r.go(); else { r.change(1); this.save(); this.draw(); } } else if ((u.shoot || (u.pause && this.screen !== 'title')) && this.back) this.back();
+  }
+
+  options() {
+    const o = this.opts, cyc = (arr, v, d) => arr[(arr.indexOf(v) + d + arr.length) % arr.length], lv = Object.keys(DIFFICULTY);
+    return {
+      camera: { label: 'Camera', value: () => CAMERAS[o.cam].label, change: (d) => { o.cam = (o.cam + d + CAMERAS.length) % CAMERAS.length; this.app.applyOptions(); } },
+      sound: { label: 'Sound', value: () => (o.sound ? 'On' : 'Off'), change: () => { o.sound = !o.sound; this.app.applyOptions(); } },
+      offside: { label: 'Offside', value: () => (o.offside ? 'On' : 'Off'), change: () => { o.offside = !o.offside; this.app.applyOptions(); } },
+      home: { label: 'Your club', value: () => TEAMS[o.home].name, kit: () => { const k = TEAMS[o.home].kit; return [k.shirt, k.second]; }, change: (d) => { do o.home = (o.home + d + TEAMS.length) % TEAMS.length; while (o.home === o.away); } },
+      away: { label: 'Opponent', value: () => TEAMS[o.away].name, kit: () => { const k = pickKits(TEAMS[o.home], TEAMS[o.away])[1]; return [k.shirt, k.second]; }, change: (d) => { do o.away = (o.away + d + TEAMS.length) % TEAMS.length; while (o.home === o.away); } },
+      level: { label: 'Difficulty', value: () => DIFFICULTY[o.level].label, change: (d) => { o.level = cyc(lv, o.level, d); } },
+      half: { label: 'Half length', value: () => `${o.half / 60} minutes`, change: (d) => { o.half = cyc(LENGTHS, o.half, d); } },
+    };
+  }
+  title() {
+    this.screen = 'title'; this.sel = 0; const o = this.options();
+    this.show('<h1>Terrace XI</h1><p>Eleven a side under the lights. Pick a club and take on the computer.</p>', [{ label: 'Kick off', go: () => this.app.startMatch() }, o.home, o.away, o.level, o.half, o.camera, o.offside, o.sound, { label: 'Controls', go: () => this.controls('title') }]);
+  }
+  pause(note = '') {
+    this.screen = 'pause'; this.sel = 0; const o = this.options(), resume = () => this.app.resume();
+    this.show(`<h2>Paused</h2><p>${note}</p>`, [{ label: 'Resume', go: resume }, o.camera, o.offside, o.sound, { label: 'Controls', go: () => this.controls('pause') }, { label: 'Restart match', go: () => this.app.startMatch() }, { label: 'Quit to menu', go: () => this.app.toTitle() }], true, resume);
+  }
+  controls(from) {
+    this.screen = 'controls'; this.from = from; this.sel = 0; const g = (k) => this.glyph(k), back = () => (from === 'title' ? this.title() : this.pause());
+    const rows = [['move', 'Move and aim', 'Move'], ['pass', 'Pass (hold for longer)', 'Contain'], ['shoot', 'Shoot (hold for power)', 'Standing tackle'], ['lob', 'Lob or cross', 'Slide tackle'], ['through', 'Through ball', 'Bring keeper out'], ['r2', 'Sprint', 'Sprint'], ['l2', 'Shield the ball', 'Jockey'], ['l1', 'Send a runner', 'Switch player'], ['r1', 'With shoot: finesse', 'Second man presses'], ['rs', '', 'Switch by direction'], ['camera', 'Change camera', ''], ['pause', 'Pause', '']];
+    this.show(`<h2>Controls</h2><div class="controls"><span></span><h3>With the ball</h3><h3>Without it</h3>${rows.map(([k, a, d]) => `<div>${g(k)}</div><div>${a}</div><div>${d}</div>`).join('')}</div>`, [{ label: 'Back', go: back }], true, back);
+  }
+  interval(m, full) {
+    this.screen = 'interval'; this.sel = 0; const [a, b] = m.teams, s = m.stats, tot = s[0].poss + s[1].poss || 1, pc = (i) => Math.round((s[i].poss / tot) * 100);
+    const acc = (i) => (s[i].passes ? Math.round((s[i].completed / s[i].passes) * 100) + '%' : '0%');
+    const line = [['Possession', pc(0) + '%', 100 - pc(0) + '%'], ['Shots', s[0].shots, s[1].shots], ['On target', s[0].onTarget, s[1].onTarget], ['Pass accuracy', acc(0), acc(1)], ['Tackles won', s[0].tackles, s[1].tackles], ['Corners', s[0].corners, s[1].corners], ['Fouls', s[0].fouls, s[1].fouls]];
+    const title = !full ? 'Half time' : m.score[0] > m.score[1] ? 'You win' : m.score[0] < m.score[1] ? 'You lose' : 'All square';
+    this.show(`<h2>${title}</h2><div class="final"><span>${a.def.code}</span><b>${m.score[0]}–${m.score[1]}</b><span>${b.def.code}</span></div><div class="scorers">${m.goals.map((g) => `${g.name}${g.own ? ' (og)' : ''} ${g.minute}'`).join(', ')}</div><table class="stats">${line.map((l) => `<tr><td>${l[1]}</td><td>${l[0]}</td><td>${l[2]}</td></tr>`).join('')}</table>`,
+      full ? [{ label: 'Play again', go: () => this.app.startMatch() }, { label: 'Main menu', go: () => this.app.toTitle() }] : [{ label: 'Second half', go: () => this.app.secondHalf() }]);
+  }
+
+  // ---------------------------------------------------------------- in-game
+  setMatch(m, kits) { this.kits = kits; for (const i of [0, 1]) { $('#n' + i).textContent = m.teams[i].def.code; $('#c' + i).style.background = kits[i].shirt; } this.bannerT = 0; $('#banner').className = ''; }
+  banner(big, small = '', secs = 1.8, little = true) { const b = $('#banner'); b.children[0].textContent = big; b.children[1].textContent = small; b.className = little ? 'on small' : 'on'; this.bannerT = secs; }
+  hud(m, view, dt) {
+    const set = (id, v) => { const e = $(id); if (e.textContent !== v) e.textContent = v; };
+    const t = Math.min(m.clock, 2700) + (m.half - 1) * 2700, extra = m.clock > 2700;
+    set('#clock', `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`); set('#score', `${m.score[0]}–${m.score[1]}`);
+    $('#added').hidden = !extra; set('#added', `+${Math.max(1, Math.ceil(m.added / 60))}`);
+    if (this.bannerT > 0 && (this.bannerT -= dt) <= 0) $('#banner').classList.remove('on');
+    const u = m.users[0], p = u?.player, tag = $('#tag');
+    tag.hidden = !p || m.phase === 'goal';
+    if (p) {
+      const s = view.project(p.x, 2.75, p.z); tag.style.transform = `translate(${s.x}px,${s.y}px) translate(-50%,-100%)`; set('#who', p.name.split(' ').pop());
+      const c = u.charge, q = p.pending; $('#bar').style.visibility = c || q ? 'visible' : 'hidden';
+      const f = c ? Math.min(1, c.t / 0.85) : q ? q.power : 0, i = $('#bar i'); i.style.width = `${f * 100}%`; i.style.background = f > 0.88 ? '#ff5a36' : '#ffe066';
+    }
+    const mine = m.phase === 'restart' && m.owner === p, g = (k) => this.glyph(k);
+    const html = !mine ? '' : m.restart.type === 'penalty' ? `${g('move')} Aim ${g('shoot')} Shoot` : m.restart.type === 'throwin' ? `${g('move')} Aim ${g('pass')} Short ${g('lob')} Long` : `${g('move')} Aim ${g('pass')} Pass ${g('lob')} Lob${m.restart.type === 'freekick' ? ` ${g('shoot')} Shoot` : ''}`;
+    if (this.promptHtml !== html) { this.promptHtml = html; $('#prompt').innerHTML = html; }
+    this.drawRadar(m, p);
+  }
+  drawRadar(m, me) {
+    const x = this.radar, W = 440, H = 288, X = (v) => W / 2 + (v / HALF_L) * (W / 2 - 14), Z = (v) => H / 2 + (v / HALF_W) * (H / 2 - 14);
+    x.clearRect(0, 0, W, H); x.fillStyle = 'rgba(16,27,25,.62)'; x.beginPath(); x.roundRect(0, 0, W, H, 10); x.fill();
+    x.strokeStyle = 'rgba(244,236,216,.4)'; x.lineWidth = 2; x.strokeRect(14, 14, W - 28, H - 28); x.beginPath(); x.moveTo(W / 2, 14); x.lineTo(W / 2, H - 14); x.stroke();
+    for (const s of [-1, 1]) x.strokeRect(X(s * HALF_L), Z(-20.16), X(-s * 16.5) - X(0), Z(20.16) - Z(-20.16));
+    for (const p of m.players) { if (p.off) continue; x.beginPath(); x.arc(X(p.x), Z(p.z), 8, 0, 7); x.fillStyle = this.kits[p.team].shirt; x.fill(); x.lineWidth = p === me ? 5 : 2; x.strokeStyle = p === me ? '#ffe066' : 'rgba(255,255,255,.75)'; x.stroke(); }
+    x.beginPath(); x.arc(X(m.ball.x), Z(m.ball.z), 5.5, 0, 7); x.fillStyle = '#fff'; x.fill(); x.lineWidth = 2; x.strokeStyle = '#000'; x.stroke();
+  }
+}

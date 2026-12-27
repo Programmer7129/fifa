@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Terrace XI</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23c4512d'/><path d='M6 22V14l5-4 5 4 5-4 5 4v8z' fill='%23f4ecd8'/></svg>">
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="hud" hidden>
+  <div id="bug"><span class="clock" id="clock">00:00</span><i id="c0"></i><b id="n0"></b><span class="score" id="score"></span><b id="n1"></b><i id="c1"></i><span class="extra" id="added" hidden></span></div>
+  <div id="tag"><span id="who"></span><div id="bar"><i></i></div></div>
+  <canvas id="radar" width="440" height="288"></canvas>
+  <div id="prompt"></div>
+  <div id="banner" aria-live="polite"><strong></strong><span></span></div>
+</div>
+<div id="fade"></div>
+<div id="menu"></div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
