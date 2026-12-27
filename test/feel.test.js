@@ -140,7 +140,7 @@ const rising = (a, step) => a.every((v, i) => !i || v > a[i - 1] + step);
 
 test('X, Square and Triangle each do clearly more the longer they are held, and still find the man', () => {
   const avg = (btn, n, d, key, run) => { let s = 0; for (let k = 1; k <= 8; k++) { const r = played(btn, n, d, k, run); assert.ok(r.got, `${btn} held ${n} ticks was not collected`); s += r[key] / 8; } return s; };
-  const holds = [3, 12, 22, 42], x = holds.map((n) => avg('pass', n, 18, 'v')), sq = holds.map((n) => avg('lob', n, 30, 'land')), tr = [3, 16, 42].map((n) => avg('through', n, 12, 'gained', 4));
+  const holds = [4, 8, 13, 24], x = holds.map((n) => avg('pass', n, 18, 'v')), sq = holds.map((n) => avg('lob', n, 30, 'land')), tr = [4, 11, 24].map((n) => avg('through', n, 12, 'gained', 4));
   console.log(`X arrives at ${x.map((v) => v.toFixed(1)).join(' / ')} m/s; Square lands at ${sq.map((v) => v.toFixed(0)).join(' / ')} m; Triangle sends him ${tr.map((v) => v.toFixed(0)).join(' / ')} m`);
   assert.ok(rising(x, 1.5) && rising(sq, 2) && rising(tr, 3));
 });
@@ -148,7 +148,7 @@ test('X, Square and Triangle each do clearly more the longer they are held, and 
 test('of two men in the same direction, the hold picks which one a lofted pass is for', () => {
   const to = (n) => { const m = drill(2), me = m.users[0].player, a = m.players[7], b = m.players[8]; for (const p of m.active(0)) if (![me, a, b].includes(p)) { p.x = -35; p.z = -20 + p.k * 4; }
     me.x = -20; me.z = 0; m.ball.x = -19.6; m.ball.z = 0; a.x = -4; a.z = 1; b.x = 20; b.z = -2; press(m, 'lob', n, 1, 0); let i = 0; while (!m.receiver && i++ < 40) idle(m); return m.receiver === a ? 'near' : m.receiver === b ? 'far' : '?'; };
-  assert.deepEqual([to(4), to(34)], ['near', 'far']);
+  assert.deepEqual([to(4), to(20)], ['near', 'far']);
 });
 
 // ------------------------------------------------------------------ winning it back
@@ -189,7 +189,7 @@ test('in a real match, with defenders about, the man a through ball is for runs 
       const a = emptyInput(), o = m.owner, dir = m.teams[0].dir, id = m.kickId; cool--;
       if (o && o === m.users[0].player && m.phase === 'play' && o.role !== 'GK') {
         a.x = dir; a.z = -o.z / 60;
-        if (hold > 0) { hold--; a.held.through = hold > 0; if (!hold) a.released.through = true; } else if (cool <= 0 && o.x * dir > -25) { a.pressed.through = a.held.through = true; hold = 14; cool = 60; }
+        if (hold > 0) { hold--; a.held.through = hold > 0; if (!hold) a.released.through = true; } else if (cool <= 0 && o.x * dir > -25) { a.pressed.through = a.held.through = true; hold = 10; cool = 60; }
       } else if (m.phase === 'restart') { a.x = dir; a.held.pass = n % 30 < 6; a.pressed.pass = n % 30 === 0; a.released.pass = n % 30 === 6; }
       m.step([a]);
       if (m.kickId !== id && m.leadTo && m.receiver?.team === 0) k = { t: m.time, q: m.receiver, L: { ...m.leadTo } };

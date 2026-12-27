@@ -139,7 +139,7 @@ function defend(m, u, p, inp, mag, dt) {
   if (inp.pressed.shoot) u.tk = { t: 0, by: p };
   if (u.tk) {
     u.tk.t += dt; if (u.tk.by !== p) u.tk = null;
-    else if (u.tk.done) { if (inp.held.shoot && u.tk.t > 0.1) m.harder(p); if (!inp.held.shoot || u.tk.t > 0.3) u.tk = null; }
+    else if (u.tk.done) { if (inp.held.shoot && u.tk.t > 0.17) m.harder(p); if (!inp.held.shoot || u.tk.t > 0.4) u.tk = null; }
     else if (far < 1.75 || (u.tk.t > 0.22 && far < 4)) u.tk = m.tackle(p, false) ? { t: u.tk.t, by: p, done: true } : u.tk.t > 0.4 ? null : u.tk;
     else if (u.tk.t > 0.4) u.tk = null;
   }

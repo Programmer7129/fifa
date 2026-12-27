@@ -121,11 +121,11 @@ export function aimLob(m, p, dx, dz, P, q) {
  * which dies on the way so that he has to come and get it.
  */
 export function reachOf(d, hold) {
-  const need = 0.03 + clamp((d - 8) / 26, 0, 1) * 0.11 * TUNE.tapShort;
+  const need = 0.02 + clamp((d - 8) / 26, 0, 1) * 0.06 * TUNE.tapShort;
   return hold >= need ? 1 : lerp(0.55, 0.92, hold / need);
 }
 /** How fast it should still be going when it gets to him: a stroked pass, a firm one, or one fizzed at him. */
-export const passPace = (P) => 2.8 + 10.6 * P ** 0.72;
+export const passPace = (P) => 2.8 + 10.6 * P ** 0.88;
 
 function launch(m, p, k, info, power, header) {
   const b = m.ball;

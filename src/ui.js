@@ -14,7 +14,7 @@ export class UI {
     this.app = app; this.menu = $('#menu'); this.sel = 0; this.rows = []; this.radar = $('#radar').getContext('2d');
     this.opts = { home: 0, away: 1, level: 'normal', half: 180, cam: 0, sound: true, offside: true };
     try { Object.assign(this.opts, JSON.parse(localStorage.getItem('terrace-xi') || '{}')); } catch { /* storage unavailable */ }
-    try { applyTune(JSON.parse(localStorage.getItem('terrace-xi-tune') || '{}')); } catch { /* storage unavailable */ }
+    try { const t = JSON.parse(localStorage.getItem('terrace-xi-tune') || '{}'); if (t.shotFill === 0.75) delete t.shotFill; if (t.passFill === 0.7) delete t.passFill; /* old defaults, saved along with whatever was changed */ applyTune(t); } catch { /* storage unavailable */ }
     if (!TEAMS[this.opts.home] || !TEAMS[this.opts.away] || !DIFFICULTY[this.opts.level] || !CAMERAS[this.opts.cam] || !LENGTHS.includes(this.opts.half)) Object.assign(this.opts, { home: 0, away: 1, level: 'normal', cam: 0, half: 180 });
   }
   save() { try { localStorage.setItem('terrace-xi', JSON.stringify(this.opts)); } catch { /* fine */ } }
@@ -82,7 +82,7 @@ export class UI {
   /** Live sliders for everything that shapes the feel. "Copy settings" puts them on the clipboard to share. */
   tuning() {
     this.screen = 'tuning'; this.sel = 0;
-    const keep = () => { try { localStorage.setItem('terrace-xi-tune', JSON.stringify(TUNE)); } catch { /* fine */ } }, back = () => this.pause(), num = (v) => String(+v.toFixed(2));
+    const keep = () => { try { localStorage.setItem('terrace-xi-tune', JSON.stringify(Object.fromEntries(Object.entries(TUNE).filter(([k, v]) => v !== TUNE_SPEC[k][1])))); } catch { /* fine */ } }, back = () => this.pause(), num = (v) => String(+v.toFixed(2));
     const rows = Object.entries(TUNE_SPEC).map(([k, [label, def, lo, hi, step]]) => ({ label, value: () => num(TUNE[k]) + (Math.abs(TUNE[k] - def) > 1e-6 ? ` (was ${num(def)})` : ''), change: (d) => { TUNE[k] = Math.round(Math.min(hi, Math.max(lo, TUNE[k] + d * step)) * 1000) / 1000; keep(); } }));
     const copy = { label: 'Copy settings', go: async () => {
       const diff = Object.keys(TUNE_SPEC).filter((k) => TUNE[k] !== TUNE_SPEC[k][1]).map((k) => `${k} ${num(TUNE[k])}`), text = `Terrace XI tuning: ${diff.join(', ') || 'all defaults'}`; let ok = true;

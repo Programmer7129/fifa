@@ -29,7 +29,7 @@ else for (let s = workerData.w + 1; s <= N; s += W) {
           if (s > best) { best = s; i.x = Math.cos(a); i.z = Math.sin(a); }
         }
         i.sprint = near.d > 3;
-        if (held) { i.x = aim[0]; i.z = aim[1]; } else if (d < 21) { const c = (m.rng() < 0.5 ? -1 : 1) * 2.7; aim = [(gx - p.x) / 30, (c - p.z) / 30]; const l = Math.hypot(...aim); aim = aim.map((v) => v / l); press('shoot', 0.3 + m.rng() * 0.25); } else if (near.d < 3.2 || m.phase === 'restart') {
+        if (held) { i.x = aim[0]; i.z = aim[1]; } else if (d < 21) { const c = (m.rng() < 0.5 ? -1 : 1) * 2.7; aim = [(gx - p.x) / 30, (c - p.z) / 30]; const l = Math.hypot(...aim); aim = aim.map((v) => v / l); press('shoot', 0.24 + m.rng() * 0.2); } else if (near.d < 3.2 || m.phase === 'restart') {
           let bs = -1e9;
           for (const q of m.active(0)) {
             const D = Math.hypot(q.x - p.x, q.z - p.z); if (q === p || D < 5 || D > 32) continue;
@@ -38,7 +38,7 @@ else for (let s = workerData.w + 1; s <= N; s += W) {
           // Triangle when somebody would win the race to it, otherwise Square or X, held longer for a man further away
           const D = Math.hypot(...aim) && m.active(0).reduce((b, q) => { const d = Math.hypot(q.x - p.x, q.z - p.z), c = ((q.x - p.x) * aim[0] + (q.z - p.z) * aim[1]) / (d || 1); return q !== p && c > 0.98 ? Math.min(b, d) : b; }, 40);
           const go = m.phase === 'play' && !p.hands && pickThrough(m, p, dir, -p.z / 60, 0.35);
-          if (go && p.x * dir > -15 && headStart(m, 0, go) > 0.25 && laneBlock(m, 0, p.x, p.z, go.x, go.z) < 0.5) { aim = [go.x - p.x, go.z - p.z]; const l = Math.hypot(...aim); aim = aim.map((v) => v / l); press('through', 0.25); } else press('pass', 0.08 + D * 0.008);
+          if (go && p.x * dir > -15 && headStart(m, 0, go) > 0.25 && laneBlock(m, 0, p.x, p.z, go.x, go.z) < 0.5) { aim = [go.x - p.x, go.z - p.z]; const l = Math.hypot(...aim); aim = aim.map((v) => v / l); press('through', 0.17); } else press('pass', 0.07 + D * 0.0045);
         }
       } else if (!own && m.phase === 'play') {
         const c = m.intercept(p), dx = c.x - p.x, dz = c.z - p.z, d = Math.hypot(dx, dz) || 1; i.x = dx / d; i.z = dz / d; i.sprint = d > 2;

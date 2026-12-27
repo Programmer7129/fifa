@@ -562,7 +562,7 @@ export class Match {
 
   /** Circle is still down as the leg goes in: put more into it. Longer reach and more force, but a mistake costs more. */
   harder(p) {
-    if (p.state !== 'tackle' || !p.tk || p.tk.hard || p.tk.hit || p.dur - p.t > 0.13) return;
+    if (p.state !== 'tackle' || !p.tk || p.tk.hard || p.tk.hit || p.dur - p.t > 0.21) return;
     p.tk.hard = true; p.tk.vx += Math.cos(p.dir) * 1.8; p.tk.vz += Math.sin(p.dir) * 1.8;
   }
 

@@ -8,10 +8,12 @@ export const TUNE_SPEC = {
   touch: ['Dribble touch length', 1, 0.4, 2, 0.1],
   passSpeed: ['Pass speed', 1, 0.7, 1.5, 0.05],
   passAssist: ['Pass assist', 1, 0, 1, 0.1],
-  passFill: ['Pass bar fill (seconds)', 0.7, 0.4, 1.4, 0.05],
+  // people playing FIFA 23 hold X for 0.10-0.17 s, Square 0.13-0.20 and Triangle 0.10-0.23 (10th to 90th percentile), so that
+  // has to cover the useful part of the bar: a typical 0.13 s press of X arrives at the speed of a typical real pass
+  passFill: ['Pass bar fill (seconds)', 0.4, 0.25, 1.2, 0.05],
   tapShort: ['Light-tap short passes', 1, 0, 2.5, 0.25],
   shotPower: ['Shot power', 1, 0.7, 1.4, 0.05],
-  shotFill: ['Shot bar fill (seconds)', 0.75, 0.4, 1.4, 0.05],
+  shotFill: ['Shot bar fill (seconds)', 0.6, 0.3, 1.4, 0.05],
   shotAssist: ['Shot aim assist', 0.6, 0, 1, 0.1],
   curl: ['Curl', 1, 0, 2, 0.1],
   grass: ['Grass drag on the ball', 1, 0.5, 1.8, 0.1],
