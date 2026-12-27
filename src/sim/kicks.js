@@ -67,6 +67,21 @@ export function runTime(d, v0, top) {
  * A through ball goes to a place, not to a man. Look at every runner, send him on towards goal, and
  * take the one whose patch of grass the stick points at. Then weight the ball so that both get there together.
  */
+/** Seconds the ball is ahead of the quickest opponent to any part of its way there. Below zero, somebody cuts it out. */
+export function laneSlack(m, team, plan) {
+  const b = m.ball, { x, z, D, v0, va } = plan, a = Math.max(0.05, (v0 * v0 - va * va) / (2 * Math.max(1, D))); let s = 9;
+  for (const o of m.teams[1 - team].players) {
+    if (o.off || o.state === 'down') continue; const top = 6.2 + o.pace * 3.2;
+    for (let i = 1; i <= 7; i++) {
+      const f = i / 8, d1 = D * f, X = b.x + (x - b.x) * f, Z = b.z + (z - b.z) * f, dx = X - o.x, dz = Z - o.z, d = hyp(dx, dz); if (d > 14) continue;
+      const t = (v0 - Math.sqrt(Math.max(0.01, v0 * v0 - 2 * a * d1))) / a;
+      s = Math.min(s, runTime(Math.max(0, d - 0.75), Math.max(0, (o.vx * dx + o.vz * dz) / (d || 1)), top) + 0.12 - t);
+    }
+  }
+  return s;
+}
+
+const BENDS = [0, 0.3, -0.3, 0.6, -0.6];
 export function pickThrough(m, p, dx, dz, P = 0.3, only = null) {
   const dir = m.teams[p.team].dir, b = m.ball, line = m.offsideOn ? m.offsideLine(p.team) : 99, a = Math.atan2(dz, dx);
   let best = null, bs = 1e9;
@@ -75,22 +90,27 @@ export function pickThrough(m, p, dx, dz, P = 0.3, only = null) {
     const d0 = hyp(q.x - b.x, q.z - b.z); if (!only && (d0 < 3 || d0 > 45)) continue;
     // mostly at the goal, bent the way you are pointing; out wide he goes down the line rather than off the pitch
     let hx = dir * 0.85 + Math.cos(a) * 0.5, hz = Math.sin(a) * 0.5 - (q.z / HALF_W) * 0.22; const h = hyp(hx, hz) || 1; hx /= h; hz /= h;
-    const top = (6.2 + q.pace * 3.2) * TUNE.sprint * m.teams[q.team].level.pace, v0 = Math.max(0, q.vx * hx + q.vz * hz);
-    let x, z, t, D, va = 6;
-    const at = (run) => {
-      x = q.x + hx * run; z = clamp(q.z + hz * run, -HALF_W + 1.5, HALF_W - 1.5);
-      const end = Math.max(q.x * dir, HALF_L - (Math.abs(z) < 18 ? 10 : 4)); x = clamp(x * dir, -HALF_L + 3, end) * dir; // not all the way to the keeper
-      if (!only) { const pa = Math.atan2(z - b.z, x - b.x), turn = clamp(wrap(a - pa), -0.3, 0.3) * 0.4, r = hyp(x - b.x, z - b.z); x = clamp(b.x + Math.cos(pa + turn) * r, -HALF_L + 3, HALF_L - 4); z = clamp(b.z + Math.sin(pa + turn) * r, -HALF_W + 1.5, HALF_W - 1.5); }
-      D = hyp(x - b.x, z - b.z); t = runTime(hyp(x - q.x, z - q.z), v0, top);
-    };
-    // how far on would he meet a ball that has slowed to his own pace? That is the natural weight: less and it is
-    // nearer his feet and firmer, more and it is further into the space for him to chase
-    let lo = 2, hi = 24; for (let i = 0; i < 6; i++) { const run = (lo + hi) / 2; at(run); if (rollSolve(D, top * 0.92).t > t) lo = run; else hi = run; }
-    at(clamp(lo * (0.5 + 1.1 * P), 3.5, 28));
-    lo = 2.5; hi = 10.5; for (let i = 0; i < 7; i++) { va = (lo + hi) / 2; const k = rollSolve(D, va); if (k.t > t && k.v0 < 28) lo = va; else hi = va; }
-    const off = Math.abs(wrap(Math.atan2(z - b.z, x - b.x) - a)) * 57.3; if (!only && off > 50) continue;
-    const s = off + laneBlock(m, p.team, b.x, b.z, x, z) * 5 + (q.x * dir > line + 0.3 ? 25 : 0) - (q.runT > 0 ? 6 : 0) - (q.role === 'FW' ? 4 : 0) + Math.max(0, (b.x - x) * dir) * 1.5;
-    if (s < bs) { bs = s; best = { q, x, z, hx, hz, va, t, D }; }
+    const top = (6.2 + q.pace * 3.2) * TUNE.sprint * m.teams[q.team].level.pace;
+    const [nx, nz] = [hx, hz];
+    for (const bend of BENDS) {
+      hx = nx * Math.cos(bend) - nz * Math.sin(bend); hz = nx * Math.sin(bend) + nz * Math.cos(bend); if (hx * dir < 0.35) continue;
+      const run0 = Math.max(0, q.vx * hx + q.vz * hz); let x, z, t, D, va = 6, v0 = 20;
+      const at = (run) => {
+        x = q.x + hx * run; z = clamp(q.z + hz * run, -HALF_W + 1.5, HALF_W - 1.5);
+        const end = Math.max(q.x * dir, HALF_L - (Math.abs(z) < 18 ? 10 : 4)); x = clamp(x * dir, -HALF_L + 3, end) * dir; // not all the way to the keeper
+        if (!only) { const pa = Math.atan2(z - b.z, x - b.x), turn = clamp(wrap(a - pa), -0.3, 0.3) * 0.4, r = hyp(x - b.x, z - b.z); x = clamp(b.x + Math.cos(pa + turn) * r, -HALF_L + 3, HALF_L - 4); z = clamp(b.z + Math.sin(pa + turn) * r, -HALF_W + 1.5, HALF_W - 1.5); }
+        D = hyp(x - b.x, z - b.z); t = runTime(hyp(x - q.x, z - q.z), run0, top);
+      };
+      // how far on would he meet a ball that has slowed to his own pace? That is the natural weight: less and it is
+      // nearer his feet and firmer, more and it is further into the space for him to chase
+      let lo = 2, hi = 24; for (let i = 0; i < 6; i++) { const run = (lo + hi) / 2; at(run); if (rollSolve(D, top * 0.92).t > t) lo = run; else hi = run; }
+      at(clamp(lo * (0.5 + 1.1 * P), 3.5, 28));
+      lo = 2.5; hi = 10.5; for (let i = 0; i < 7; i++) { va = (lo + hi) / 2; const k = rollSolve(D, va); v0 = k.v0; if (k.t > t && k.v0 < 28) lo = va; else hi = va; }
+      const plan = { q, x, z, hx, hz, va, t, D, v0 }, cut = laneSlack(m, p.team, plan);
+      const off = Math.abs(wrap(Math.atan2(z - b.z, x - b.x) - a)) * 57.3; if (!only && off > 50) continue;
+      const s = off + Math.abs(bend) * 9 + clamp(0.25 - cut, 0, 1) * 26 - clamp(headStart(m, p.team, plan), -0.5, 0.5) * 6 + (q.x * dir > line + 0.3 ? 25 : 0) - (q.runT > 0 ? 6 : 0) - (q.role === 'FW' ? 4 : 0) + Math.max(0, (b.x - x) * dir) * 1.5;
+      if (s < bs) { bs = s; best = plan; best.cut = cut; }
+    }
   }
   return best;
 }
@@ -158,8 +178,10 @@ export function performKick(m, p, act, header = false) {
     return launch(m, p, lobSolve(b, b.x + Math.cos(a) * d, b.z + Math.sin(a) * d, 0.3, 0.72, 20), {}, 0.8, header);
   }
 
-  const lofted = type === 'lob' || act.lofted || (p.hands && type === 'through');
   const plan = type === 'through' && !p.hands ? pickThrough(m, p, dx, dz, power, act.target && !act.target.off ? act.target : null) || pickThrough(m, p, dx, dz, power) : null;
+  // no way through along the ground, but he would win the race to it: dinked over the man in the way
+  const dink = human && plan && !header && plan.cut < -0.1 && plan.D > 12 && TUNE.passAssist > 0.2 && headStart(m, p.team, plan) > 0;
+  const lofted = type === 'lob' || act.lofted || dink || (p.hands && type === 'through');
   const q = plan ? plan.q : act.target && !act.target.off ? act.target : pickTarget(m, p, dx, dz, type === 'pass' ? 'pass' : 'lob', power);
   const sigma = 0.02 * loose * (1.6 - p.pass), a0 = r.gauss() * sigma;
   const spun = (x, z) => [b.x + (x - b.x) * Math.cos(a0) - (z - b.z) * Math.sin(a0), b.z + (x - b.x) * Math.sin(a0) + (z - b.z) * Math.cos(a0)];

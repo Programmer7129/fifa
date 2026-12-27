@@ -17,7 +17,7 @@ html, body { height: 100%; overflow: hidden; background: var(--ink); color: var(
 #tag { position: absolute; left: 0; top: 0; text-align: center; font-weight: 700; font-size: 14px; text-shadow: 0 1px 3px #000c; white-space: nowrap; will-change: transform; }
 #bar { width: 84px; height: 8px; margin: 3px auto 0; background: #000a; border-radius: 4px; overflow: hidden; visibility: hidden; }
 #bar i { display: block; height: 100%; width: 0; background: var(--lamp); }
-#radar { position: absolute; left: 50%; bottom: 20px; width: 220px; height: 144px; margin-left: -110px; }
+#radar { position: absolute; left: 50%; bottom: 20px; width: 220px; height: 144px; margin-left: -110px; transition: opacity .2s; }
 #prompt { position: absolute; right: 36px; bottom: 28px; text-align: right; font-size: 15px; text-shadow: 0 1px 3px #000c; }
 #prompt kbd { margin: 0 4px 0 14px; }
 

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp, lerp, HALF_L } from '../sim/constants.js';
+import { clamp, lerp, HALF_L, HALF_W } from '../sim/constants.js';
 import { pickKits } from '../sim/teams.js';
 import { TUNE } from '../sim/tune.js';
 import { Figure, KEEPER_KITS } from './figure.js';
@@ -8,7 +8,7 @@ import { buildStadium } from './stadium.js';
 export const CAMERAS = [
   { id: 'broadcast', label: 'Broadcast', fov: 27, h: 17, back: 39, track: 0.7 },
   { id: 'close', label: 'Close', fov: 28, h: 10.5, back: 24.5, track: 0.9 },
-  { id: 'high', label: 'Wide', fov: 27, h: 24, back: 53, track: 0.42 },
+  { id: 'high', label: 'Wide', fov: 27, h: 24, back: 51, track: 0.56 },
 ];
 
 export class View {
@@ -28,7 +28,7 @@ export class View {
     this.stadium = buildStadium(this.scene, low ? 0.4 : 1);
     this.ball = this.makeBall(); this.scene.add(this.ball);
     this.marks = this.makeMarks();
-    this.figures = []; this.look = new THREE.Vector3(); this.eye = new THREE.Vector3(0, 30, 70); this.hype = 0; this.shake = 0; this.mode = 0; this.v = new THREE.Vector3();
+    this.figures = []; this.look = new THREE.Vector3(); this.aim = new THREE.Vector3(); this.tilt = 0; this.eye = new THREE.Vector3(0, 30, 70); this.hype = 0; this.shake = 0; this.mode = 0; this.v = new THREE.Vector3();
     this.resize(); addEventListener('resize', () => this.resize());
   }
 
@@ -134,9 +134,16 @@ export class View {
     if (attract) { const t = time * 0.05; ex = Math.sin(t) * 46; ey = 17; ez = 52; lx = lx * 0.5; lz = lz * 0.4 - 4; fov = 34; rate = 1; } else if (m.phase === 'goal' && m.phaseT > 1) { ex = lx * 0.8; ey = 6; ez = lz + (lz > 5 ? -1 : 1) * 20; fov = 30; if (lz > 5) { ex = lx * 0.45; } } else { ex = lx * 0.9; ey = c.h * TUNE.camera; ez = lz * c.track + c.back * TUNE.camera; if (lz > 0 && c.track > 0.5) ez += lz * 0.15; if (m.phase === 'restart' && bz > 24) { ez += 14; ey += 3; lz += 6; } }
     const f = snap ? 1 : 1 - Math.exp(-dt * rate);
     this.look.lerp(this.v.set(lx, 0.8, lz * (attract ? 1 : c.track + 0.2) - (attract ? 0 : 2)), f); this.eye.lerp(this.v.set(ex, ey, ez), f);
+    // Look down far enough that the pitch fills the picture (boards and a strip of crowd at the top, not a third of the
+    // screen), and never so far that play on the near side drops behind the radar.
+    const E = this.eye, T = this.look, half = (fov * Math.PI) / 360, run = Math.hypot(E.z - T.z, E.x - T.x) || 1, down = (y, z) => Math.atan2(E.y - y, Math.max(4, E.z - z));
+    const now = Math.atan2(E.y - T.y, run), free = attract || (m.phase === 'goal' && m.phaseT > 1);
+    const more = free ? 0 : Math.max(0, down(4.5, -HALF_W - 7) + half - now, down(0, clamp(bz, -HALF_W, HALF_W)) - half * 0.42 - now);
+    this.tilt = lerp(this.tilt || 0, more, f); const k2 = (E.y - T.y) / Math.tan(now + this.tilt) / run;
+    this.aim.set(lerp(E.x, T.x, k2), T.y, lerp(E.z, T.z, k2));
     if (Math.abs(this.camera.fov - fov) > 0.01) { this.camera.fov = snap ? fov : lerp(this.camera.fov, fov, f); this.camera.updateProjectionMatrix(); }
     this.shake *= Math.exp(-dt * 7);
-    this.camera.position.copy(this.eye); this.camera.position.y += Math.sin(time * 60) * this.shake; this.camera.lookAt(this.look);
+    this.camera.position.copy(this.eye); this.camera.position.y += Math.sin(time * 60) * this.shake; this.camera.lookAt(this.aim);
     const sx = Math.round(this.look.x), sz = Math.round(this.look.z);
     this.key.target.position.set(sx, 0, sz); this.key.position.set(sx + 22, 58, sz + 26);
 

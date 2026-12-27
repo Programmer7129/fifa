@@ -27,17 +27,20 @@ function drive(m, u, inp, dt) {
   if (coming) { u.player = coming; u.locked = true; }
 
   // With the ball, or first to a loose one, the buttons pass and shoot. Otherwise Circle tackles and Square slides.
-  const attacking = own ? own.team === u.team : !!coming || m.phase !== 'play' ? (own || coming || m.poss === u.team) : firstToIt(m, u, mates);
+  // A ball in the air is nobody's to tackle: Circle heads or hooks it away, Square lofts it.
+  u.air = !own && !coming && m.phase === 'play' && inAir(m);
+  const attacking = own ? own.team === u.team : !!coming || m.phase !== 'play' ? (own || coming || m.poss === u.team) : u.air || firstToIt(m, u, mates);
   u.att = !!attacking;
-  u.next = attacking ? null : bestDefender(m, u, mates.filter((p) => p !== u.player));
+  const ours = own?.team === u.team; u.next = ours || coming ? null : nextMan(m, u, mates);
   const inPlay = m.phase === 'play';
-  if (!attacking && inPlay) switching(m, u, inp, mates, dt);
+  if (!ours && !coming && inPlay) switching(m, u, inp, mates, dt); else { u.since = 9; u.away = 0; }
 
   const p = u.player, mag = Math.min(1, hyp(inp.x, inp.z)), w = p.wish;
   const aim = mag > 0.2 ? [inp.x, inp.z] : [Math.cos(p.dir), Math.sin(p.dir)];
 
   p.stick = { x: inp.x, z: inp.z, mag }; p.prep = !!u.charge && own === p; // his first touch goes where the stick says
   if (u.locked) meet(m, p);
+  else if (p.queued && !own && inPlay && attack(m, p)) { /* he has been told to kick it: he goes to it */ }
   else if (mag > 0.12) Object.assign(w, { x: inp.x, z: inp.z, mag, sprint: inp.sprint, face: null });
   else if (own || !loose(m, p)) w.mag = 0;
 
@@ -74,10 +77,22 @@ function drive(m, u, inp, dt) {
   if (!inp.released[c.a] && inp.held[c.a] && c.t < full) return;
   u.charge = null;
   let type = c.a === 'shoot' ? (inp.r1 ? 'finesse' : inp.l1 ? 'chip' : 'shot') : c.a;
-  if (type === 'shot' && aim[0] * m.teams[u.team].dir < -0.7) type = 'clear'; // struck away from goal: get rid
-  const act = { type, dx: aim[0], dz: aim[1], power: clamp(c.t / full, 0.02, 1), hold: c.t, human: true, lofted: c.a === 'through' && inp.l1 };
+  const dir = m.teams[u.team].dir; let [ax, az] = aim;
+  if (type === 'shot' && (ax * dir < -0.7 || m.ball.x * dir < -16)) { // struck away from goal, or from deep in his own half: get rid
+    type = 'clear'; if (m.ball.x * dir < -16 && ax * dir < 0.35) { ax = 0.6 * dir; az = 0.8 * (Math.sign(az) || Math.sign(m.ball.z) || 1); } // never across his own goal
+  }
+  const act = { type, dx: ax, dz: az, power: clamp(c.t / full, 0.02, 1), hold: c.t, human: true, lofted: c.a === 'through' && inp.l1 };
   if (own === p) startKick(m, p, { ...act, target: c.a === 'shoot' ? null : u.target });
   else if (!own) p.queued = { ...act, t: 1.4 }; // first time, as soon as it arrives
+}
+
+/** Loose and off the ground, with the bounce or two after it, so the buttons do not change under your thumb. */
+function inAir(m) { const b = m.ball; return !m.receiver && (b.y > 0.9 || (m.path[8]?.y ?? 0) > 0.7); }
+
+/** Run on to a loose ball he has been told to hit first time. */
+function attack(m, p) {
+  const n = m.intercept(p), dx = n.x - p.x, dz = n.z - p.z, d = hyp(dx, dz); if (n.t > 2.2 || d > 9) return false;
+  Object.assign(p.wish, { x: dx, z: dz, mag: d < 0.12 ? 0 : clamp(d / 1.1, 0.35, 1), sprint: d > 1.5 && n.t < d / 5 + 0.3, face: null }); return true;
 }
 
 function firstToIt(m, u, mates) {
@@ -111,7 +126,14 @@ function keeperHolds(m, p, w, dt) {
 }
 
 function switching(m, u, inp, mates, dt) {
-  if (inp.pressed.l1 && u.next) { u.player = u.next; u.charge = null; }
+  u.since = (u.since ?? 9) + dt;
+  const to = (p, by) => {
+    const q = u.player.queued; if (q) { p.queued = q; u.player.queued = null; } // a clearance already asked for goes with it
+    (u.seen = u.since > 1 ? [] : u.seen || []).push(u.player); u.player = p; u.since = 0; u.by = by; u.charge = null; u.away = 0;
+  };
+  // L1 goes to whoever is best placed, then on through the others who could do something about it. If nobody else
+  // could, or the game has just moved you to the right man itself, it leaves you where you are.
+  if (inp.pressed.l1 && u.next && !(u.by === 'auto' && u.since < 0.3)) to(u.next, 'l1');
   if (inp.pressed.rs) { // right stick: switch towards a direction
     const l = hyp(inp.rx, inp.rz) || 1; let best = null, bs = 1e9;
     for (const p of mates) {
@@ -119,12 +141,13 @@ function switching(m, u, inp, mates, dt) {
       const dx = p.x - u.player.x, dz = p.z - u.player.z, d = hyp(dx, dz) || 1, c = (dx * inp.rx + dz * inp.rz) / (d * l);
       if (c > 0.5 && d * (2 - c) < bs) { bs = d * (2 - c); best = p; }
     }
-    if (best) u.player = best;
+    if (best) to(best, 'rs');
   }
   // follow long balls and turnovers when the current man is out of the play
-  const n = u.next;
-  u.away = n && m.intercept(u.player).t > m.intercept(n).t + 1.4 ? (u.away || 0) + dt : 0;
-  if (u.away > 0.3) { u.player = n; u.away = 0; }
+  const n = bestDefender(m, u, mates.filter((p) => p !== u.player)); if (!n) return;
+  const late = placed(m, u, u.player) - placed(m, u, n), loose = !m.owner;
+  u.away = late > (loose ? 0.45 : 1.4) && !u.player.queued ? (u.away || 0) + dt : 0;
+  if (u.away > (loose ? 0.12 : 0.3) && u.since > 0.7) to(n, 'auto');
 }
 
 function defend(m, u, p, inp, mag, dt) {
@@ -172,12 +195,25 @@ function sendRunner(m, p) {
 }
 
 function bestDefender(m, u, mates) {
-  const b = m.ball, gx = -m.teams[u.team].dir * HALF_L; let best = null, bs = 1e9;
+  let best = null, bs = 1e9;
   for (const p of mates) {
-    const n = m.intercept(p), goalSide = hyp(p.x - gx, p.z) < hyp(b.x - gx, b.z) + 1;
-    const s = n.t + (goalSide ? 0 : 0.7) + (p.state === 'down' || p.state === 'stumble' ? 1 : 0);
+    const s = placed(m, u, p);
     if (s < bs) { bs = s; best = p; }
   }
   return best;
+}
+
+/** How soon he could do something about it, in seconds: getting to the ball, the right side of it, on his feet. */
+function placed(m, u, p) {
+  const b = m.ball, gx = -m.teams[u.team].dir * HALF_L, n = m.intercept(p), goalSide = hyp(p.x - gx, p.z) < hyp(b.x - gx, b.z) + 1;
+  return n.t + (goalSide || !m.owner ? 0 : 0.7) + (p.state === 'run' ? 0 : p.state === 'tackle' ? 0.4 : 1.1);
+}
+
+/** The man L1 would give you: the best placed, or if you have him already the next who is not hopelessly far off. */
+function nextMan(m, u, mates) {
+  const was = u.since < 1 ? u.seen || [] : [], here = placed(m, u, u.player), c = mates.filter((p) => p !== u.player).map((p) => ({ p, s: placed(m, u, p) })).sort((a, b) => a.s - b.s);
+  if (!c.length) return null;
+  if (c[0].s < here - (was.includes(c[0].p) ? 0.35 : 0.1)) return c[0].p;
+  return c.find((e) => e.s < here + (m.owner ? 0.9 : 0.3) && !was.includes(e.p))?.p || (m.owner && !was.length ? c[0].p : null);
 }
 

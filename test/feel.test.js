@@ -199,5 +199,39 @@ test('in a real match, with defenders about, the man a through ball is for runs 
   }
   speeds.sort((x, y) => x - y); const slow = speeds[Math.floor(speeds.length * 0.25)];
   console.log(`through balls in a match: ${all}, ours ${Math.round((ours / all) * 100)}%, three in four runners doing at least ${slow.toFixed(1)} m/s half a second after the kick`);
-  assert.ok(all > 40 && slow > 6 && ours / all > 0.5);
+  assert.ok(all > 40 && slow > 6 && ours / all > 0.58);
+});
+
+/** A high ball dropping into the user's box, with defenders and attackers about. */
+function cross(s) {
+  const m = new Match({ humans: [0], seed: s * 13, difficulty: 'normal', halfSeconds: 600 }), d = m.teams[0].dir, r = m.rng, of = (t, role) => m.teams[t].players.filter((p) => p.role === role);
+  m.phase = 'play'; m.phaseT = 5; m.restart = null; if (m.owner) m.release(m.owner);
+  of(0, 'DF').forEach((p, i) => Object.assign(p, { x: (-40 + r() * 3) * d, z: -9 + i * 6, vx: 0, vz: 0 })); of(0, 'MF').forEach((p, i) => Object.assign(p, { x: (-32 + r() * 5) * d, z: -12 + i * 8, vx: 0, vz: 0 }));
+  const A = [...of(1, 'MF'), ...of(1, 'FW')]; A.forEach((p, i) => Object.assign(p, { x: (-38 + r() * 6) * d, z: -12 + i * 5 + r() * 3, vx: 0, vz: 0 }));
+  Object.assign(m.ball, { x: -36 * d, z: -17 + r() * 4, y: 1.4, vx: (r() - 0.5) * 4 - 2 * d, vz: 8 + r() * 5, vy: 8.5 }); Object.assign(m, { poss: 1, lastTouch: A[0], lastKicker: A[0], kickTime: m.time, receiver: null, owner: null }); m.users[0].player = of(0, 'MF')[0];
+  return m;
+}
+
+test('hammering L1 under a cross does not throw you back and forth between two men', () => {
+  let back = 0, sw = 0; const N = 30;
+  for (let s = 1; s <= N; s++) {
+    const m = cross(s); let prev = m.users[0].player; const seen = [prev];
+    for (let k = 0; k < 150 && !m.owner && m.phase === 'play'; k++) { const a = emptyInput(); a.pressed.l1 = k % 13 === 6; m.step([a]); const u = m.users[0].player; if (u !== prev) { sw++; if (seen.slice(-3).includes(u)) back++; seen.push(u); prev = u; } }
+  }
+  console.log(`L1 hammered 4 times a second under a cross: ${(sw / N).toFixed(1)} switches, ${(back / N).toFixed(1)} of them straight back`);
+  assert.ok(back / N < 1.6);
+});
+
+test('Circle under a high ball in your own box gets it away, and nobody tackles thin air', () => {
+  let away = 0, ours = 0, silly = 0; const N = 40;
+  for (let s = 1; s <= N; s++) {
+    const m = cross(s), d = m.teams[0].dir;
+    for (let k = 0; k < 240; k++) {
+      const a = emptyInput(); a.pressed.l1 = k === 20; a.pressed.shoot = k === 40; a.held.shoot = k >= 40 && k < 48; a.released.shoot = k === 48; m.step([a]);
+      if (/slide|tackle/.test(m.users[0].player.state)) { silly++; break; }
+      if (m.ball.x * d > -22 || Math.abs(m.ball.z) > 24) { away++; break; } if (m.owner?.team === 0) { ours++; break; } if (m.phase !== 'play') break;
+    }
+  }
+  console.log(`high ball in the box, Circle: cleared ${away}, under control ${ours}, tackled thin air ${silly} of ${N}`);
+  assert.ok(silly <= 1 && away + ours > N * 0.6);
 });

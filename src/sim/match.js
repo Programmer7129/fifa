@@ -51,7 +51,7 @@ export class Match {
         x: 0, z: 0, px: 0, pz: 0, vx: 0, vz: 0, dir: 0, pdir: 0, stamina: 1,
         state: 'run', t: 0, cool: 0, tackleCool: 0, think: r() * 0.4, runT: 0, runCool: r() * 3,
         wish: { x: 0, z: 0, mag: 0, sprint: false, face: null },
-        ax: 0, az: 0, phase: r(), pphase: 0, touchT: 9, touchDir: 0, trap: 0, stick: null, prep: false, heavy: 0, guard: 0, lunge: 0, tk: null, tkAt: -1, tkGo: 0, touches: 0, knock: 0, boost: 0,
+        ax: 0, az: 0, phase: r(), pphase: 0, touchT: 9, touchDir: 0, trap: 0, stick: null, prep: false, heavy: 0, guard: 0, lunge: 0, tk: null, tkAt: -1, tkGo: 0, jumpT: 0, touches: 0, knock: 0, boost: 0,
         skill: null, skillCool: 0, close: false, jockey: false, shield: false, downFrom: null,
         pending: null, queued: null, hands: false, kick: null, yellow: 0, off: false, dive: null, react: null,
       };

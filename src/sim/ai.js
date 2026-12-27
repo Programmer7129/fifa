@@ -88,7 +88,7 @@ function thinkTeam(m, team, dt) {
         // ball is wide: attack the box
         const slot = [[9, 1], [7, -4], [12, 5], [16, -2], [18, 8]][p.k % 5];
         x = Math.min(HALF_L - slot[0], line - 0.3) * dir; z = slot[1] * -Math.sign(b.z);
-      } else if (own && own.team === t && live && hyp(p.x - own.x, p.z - own.z) < 24 && hyp(p.x - h.x, p.z - h.z) < 14) {
+      } else if (own && own.team === t && live && hyp(p.x - own.x, p.z - own.z) < 24 && hyp(p.x - h.x, p.z - h.z) < 16) {
         ({ x, z } = support(m, p, own, h, dir));
       } else if (own && hyp(p.x - own.x, p.z - own.z) < 7) { // give the man on the ball room
         x += (p.x - own.x) * 0.8; z += (p.z - own.z) * 0.8;
@@ -107,8 +107,8 @@ function thinkTeam(m, team, dt) {
           const d = hyp(o.x - h.x, o.z - h.z); if (d < bd) { bd = d; best = o; }
         }
         if (best) {
-          const gx = -dir * HALF_L, d = hyp(gx - best.x, best.z) || 1, w = deep ? 0.72 : 0.4;
-          x = lerp(x, best.x + ((gx - best.x) / d) * 1.6, w); z = lerp(z, best.z - (best.z / d) * 1.6, w);
+          const gx = -dir * HALF_L, d = hyp(gx - best.x, best.z) || 1, w = deep ? 0.68 : 0.4, off = clamp((d - 8) * 0.17, 1.2, best.role === 'FW' ? 2 : 5); // tight near goal, a few steps off him further out
+          x = lerp(x, best.x + ((gx - best.x) / d) * off, w); z = lerp(z, best.z - (best.z / d) * off, w);
         }
       }
       const gap = hyp(x - p.x, z - p.z);
@@ -126,10 +126,10 @@ function support(m, p, own, h, dir) {
   if (p.supT > m.time && p.sup) return p.sup;
   p.supT = m.time + 0.35 + m.rng() * 0.2;
   let best = h, bs = -1e9;
-  for (let i = 0; i < 9; i++) {
-    const a = (i / 8) * Math.PI * 2, r = i === 8 ? 0 : 5, x = clamp(h.x + Math.cos(a) * r, -HALF_L + 3, HALF_L - 3), z = clamp(h.z + Math.sin(a) * r, -HALF_W + 2, HALF_W - 2);
-    const d = hyp(x - own.x, z - own.z), s = Math.min(m.nearestOpp(p, x, z).d, 7) * 0.5 - laneBlock(m, p.team, own.x, own.z, x, z) * 2.5
-      - Math.max(0, 9 - d) * 0.5 - Math.max(0, d - 20) * 0.1 + (x - own.x) * dir * 0.03 - hyp(x - p.x, z - p.z) * 0.08;
+  for (let i = 0; i < 17; i++) {
+    const a = (i / 8) * Math.PI * 2, r = i === 16 ? 0 : i < 8 ? 4.5 : 9, x = clamp(h.x + Math.cos(a) * r, -HALF_L + 3, HALF_L - 3), z = clamp(h.z + Math.sin(a) * r, -HALF_W + 2, HALF_W - 2);
+    const d = hyp(x - own.x, z - own.z), s = Math.min(m.nearestOpp(p, x, z).d, 9) * 0.6 - laneBlock(m, p.team, own.x, own.z, x, z) * 2.5
+      - Math.max(0, 9 - d) * 0.5 - Math.max(0, d - 20) * 0.1 + (x - own.x) * dir * 0.07 - hyp(x - p.x, z - p.z) * 0.08;
     if (s > bs) { bs = s; best = { x, z }; }
   }
   return (p.sup = best);
@@ -141,13 +141,19 @@ export function press(m, p, team, dt, bite) {
   const human = !!m.userOf(p), s = (!human && m.seen(team.level.react)) || { x: b.x, z: b.z, vx: o.vx, vz: o.vz };
   if (!human) bite *= TUNE.pressure;
   const gx = -team.dir * HALF_L, d = hyp(p.x - b.x, p.z - b.z);
-  const l = hyp(gx - b.x, b.z) || 1, lead = clamp(d * 0.09, 0, 0.7) + (human ? 0 : team.level.react * 0.6), gap = d > 4 ? 2 : p.tkGo ? 0.7 : 1.25;
-  go(p, s.x + s.vx * lead + ((gx - s.x) / l) * gap, s.z + s.vz * lead - (s.z / l) * gap, d > 3 || hyp(o.vx, o.vz) > 5.8, 0.1);
+  // Nobody runs straight at the man on the ball: he is shown a few metres of grass (the middle value in real matches
+  // is over 4 m) and closed right down on a cue: a loose touch, his back to goal, the touchline, or near the box.
+  const l = hyp(gx - b.x, b.z) || 1, lead = clamp(d * 0.09, 0, 0.7) + (human ? 0 : team.level.react * 0.6), ox = hyp(o.x - b.x, o.z - b.z);
+  const cue = ox > 1.15 || Math.cos(o.dir) * team.dir > 0.35 || Math.abs(o.z) > HALF_W - 3 || p.jumpT > m.time;
+  const stand = (3.4 / TUNE.pressure) * clamp(1.25 - 0.22 * team.level.tackle, 0.85, 1.2) * clamp((l - 15) / 14, 0.42, 1);
+  const gap = human ? (d > 4 ? 2 : 1.25) : p.tkGo ? 0.7 : cue ? Math.min(stand, 1.5) : stand;
+  go(p, s.x + s.vx * lead + ((gx - s.x) / l) * gap, s.z + s.vz * lead - (s.z / l) * gap, human ? d > 3 || hyp(o.vx, o.vz) > 5.8 : d > gap + 2.5 || hyp(o.vx, o.vz) > 5.8, 0.1);
+  if (!human && d < 7) p.wish.face = hyp(o.vx, o.vz) < 5 ? Math.atan2(b.z - p.z, b.x - p.x) : null;
   if (human || p.tackleCool > 0 || o.hands || o.skill) return; // your man only ever tackles when you tell him to
   // one decision for every touch the man takes: is the ball far enough from him, and close enough to me?
-  if (p.tkAt !== o.touches || p.tkOn !== o) {
+  if ((p.tkAt !== o.touches || p.tkOn !== o) && !(p.tkGo && p.jumpT > m.time && p.tkOn === o)) {
     p.tkAt = o.touches; p.tkOn = o; const lvl = team.level.tackle * bite;
-    p.tkGo = m.rng() < 0.34 * lvl ? 0.05 + m.rng() * team.level.react : 0; p.tkSlide = m.rng() < 0.08 * lvl; if (p.tkSlide && !p.tkGo) p.tkGo = 0.05;
+    p.tkGo = m.rng() < 0.34 * lvl ? 0.05 + m.rng() * team.level.react : 0; p.tkSlide = m.rng() < 0.08 * lvl; if (p.tkSlide && !p.tkGo) p.tkGo = 0.05; if (p.tkGo) p.jumpT = m.time + 0.9; // once he goes, he goes
   }
   if (!p.tkGo) return;
   const away = hyp(o.x - b.x, o.z - b.z), bx = b.x + b.vx * 0.17, bz = b.z + b.vz * 0.17, reach = hyp(bx - p.x, bz - p.z), mine = hyp(bx - p.x, bz - p.z) < hyp(o.x + o.vx * 0.17 - p.x, o.z + o.vz * 0.17 - p.z) + 0.15;
@@ -236,7 +242,7 @@ export function thinkOwner(m, p, dt) {
     const a1 = Math.atan2(GOAL.halfW - p.z, Math.abs(gx - p.x)), a0 = Math.atan2(-GOAL.halfW - p.z, Math.abs(gx - p.x));
     const angle = a1 - a0, block = laneBlock(m, p.team, p.x, p.z, gx, 0);
     const v = angle * 1.5 - Math.min(block, 2.2) * 0.12 + (press.d < 1.5 ? 0.05 : 0);
-    if (v > 0.4 + r() * 0.24 || (v > 0.22 && r() < 0.2)) {
+    if (v > 0.36 + r() * 0.24 || (v > 0.2 && r() < 0.22)) {
       const fin = dist > 13 && r() < 0.35;
       return startKick(m, p, { type: fin ? 'finesse' : 'shot', dx: dir, dz: 0, power: clamp(0.4 + r() * 0.3 + dist * 0.006, 0, 0.88), aim: (r() < 0.72 ? -Math.sign(p.z || 1) : Math.sign(p.z || 1)) * (0.45 + r() * 0.48) });
     }
@@ -252,11 +258,11 @@ export function thinkOwner(m, p, dt) {
     const open = Math.min(m.nearestOpp(q, x, z).d, 9), prog = (x - p.x) * dir;
     const block = laneBlock(m, p.team, p.x, p.z, x, z);
     const inBox = hyp(gx - x, z) < 17;
-    const base = prog * 0.045 + open * 0.22 + (inBox ? 0.9 : 0) - (q.role === 'GK' ? 1.6 : 0) - (p.team === q.team && q.x * dir < -30 ? 0.6 : 0);
+    const base = prog * 0.062 + open * 0.23 + (inBox ? 0.9 : 0) - (q.role === 'GK' ? 1.6 : 0) - (p.team === q.team && q.x * dir < -30 ? 0.6 : 0);
     let s = base - block * 1.6 - Math.abs(d - 13) * 0.03, type = 'pass';
     if (d > 17) { const l = base - 0.8 - d * 0.012 + (inBox && Math.abs(p.z) > 12 ? 0.7 : 0); if (l > s) { s = l; type = 'lob'; } }
     if (q.runT > 0 && prog > 4 && line < 40 && !p.hands && !restart) {
-      const plan = pickThrough(m, p, q.x + dir * 9 - p.x, q.z - p.z, 0.4, q), ahead = plan ? headStart(m, p.team, plan) : -1;
+      const plan = pickThrough(m, p, q.x + dir * 9 - p.x, q.z - p.z, 0.5, q), ahead = plan ? headStart(m, p.team, plan) : -1;
       const th = base + 0.45 + Math.min(ahead, 1) * 0.8 - (plan ? laneBlock(m, p.team, p.x, p.z, plan.x, plan.z) * 1.6 : 9); if (ahead > 0 && th > s) { s = th; type = 'through'; }
     }
     s += r() * 0.35;
@@ -266,7 +272,7 @@ export function thinkOwner(m, p, dt) {
   const keep = restart || p.hands ? -5 : 2.15 - (press.d < 2.2 ? 1.0 : press.d < 4 ? 0.3 : 0) - clamp(p.held - 1.2, 0, 4) * 0.35 + (p.held < 0.5 ? 0.5 : 0) + (press.d > 6 ? 0.45 : 0) + (dist < 24 ? 0.25 : 0);
   if (best && bs > keep) {
     const dx = best.q.x - p.x, dz = best.q.z - p.z;
-    return startKick(m, p, { type: best.type, dx: dx + (best.type === 'through' ? dir * 9 : 0), dz, power: best.type === 'through' ? 0.25 + r() * 0.3 : 0.3, target: best.q });
+    return startKick(m, p, { type: best.type, dx: dx + (best.type === 'through' ? dir * 9 : 0), dz, power: best.type === 'through' ? 0.35 + r() * 0.35 : 0.3, target: best.q });
   }
   if ((adv < -34 && press.d < 2.5 && bs < 0) || p.hands || restart) startKick(m, p, { type: 'clear', dx: dir, dz: (r() - 0.5) * 0.7, power: 0.5 });
 }

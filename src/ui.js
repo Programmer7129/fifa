@@ -11,7 +11,7 @@ const LENGTHS = [120, 180, 300, 360];
 
 export class UI {
   constructor(app) {
-    this.app = app; this.menu = $('#menu'); this.sel = 0; this.rows = []; this.radar = $('#radar').getContext('2d');
+    this.app = app; this.menu = $('#menu'); this.sel = 0; this.rows = []; this.radar = $('#radar').getContext('2d'); addEventListener('resize', () => { this.radarBox = null; });
     this.opts = { home: 0, away: 1, level: 'normal', half: 180, cam: 0, sound: true, offside: true };
     try { Object.assign(this.opts, JSON.parse(localStorage.getItem('terrace-xi') || '{}')); } catch { /* storage unavailable */ }
     try { const t = JSON.parse(localStorage.getItem('terrace-xi-tune') || '{}'); if (t.shotFill === 0.75) delete t.shotFill; if (t.passFill === 0.7) delete t.passFill; /* old defaults, saved along with whatever was changed */ applyTune(t); } catch { /* storage unavailable */ }
@@ -93,7 +93,7 @@ export class UI {
   }
   controls(from) {
     this.screen = 'controls'; this.from = from; this.sel = 0; const g = (k) => this.glyph(k), back = () => (from === 'title' ? this.title() : this.pause());
-    const rows = [['move', 'Move and aim', 'Move'], ['pass', 'Pass to the player you point at (hold longer: firmer)', 'Contain: stay in front of him'], ['shoot', 'Shoot (hold longer: harder, higher)', 'Standing tackle (keep holding: harder)'], ['lob', 'Lofted pass or cross (hold longer: further)', 'Slide tackle'], ['through', 'Through ball (hold longer: deeper. With L1: over the top)', 'Bring keeper out'], ['r2', 'Sprint', 'Sprint'], ['l2', 'Shield the ball', 'Jockey'], ['l1', 'Send a runner', 'Switch player'], ['r1', 'Close control (with shoot: finesse)', 'Second man presses'], ['skill', 'Flick forward: knock past. Sideways: cut. Back: drag back', 'Switch by direction'], ['camera', 'Change camera', ''], ['pause', 'Pause', '']];
+    const rows = [['move', 'Move and aim', 'Move'], ['pass', 'Pass to the player you point at (hold longer: firmer)', 'Contain: stay in front of him'], ['shoot', 'Shoot (hold longer: harder, higher)', 'Standing tackle (keep holding: harder). High ball: clear it'], ['lob', 'Lofted pass or cross (hold longer: further)', 'Slide tackle'], ['through', 'Through ball (hold longer: deeper. With L1: over the top)', 'Bring keeper out'], ['r2', 'Sprint', 'Sprint'], ['l2', 'Shield the ball', 'Jockey'], ['l1', 'Send a runner', 'Switch to the man best placed (again: next one)'], ['r1', 'Close control (with shoot: finesse)', 'Second man presses'], ['skill', 'Flick forward: knock past. Sideways: cut. Back: drag back', 'Switch by direction'], ['camera', 'Change camera', ''], ['pause', 'Pause', '']];
     this.show(`<h2>Controls</h2><div class="controls"><span></span><h3>With the ball</h3><h3>Without it</h3>${rows.map(([k, a, d]) => `<div>${g(k)}</div><div>${a}</div><div>${d}</div>`).join('')}</div>`, [{ label: 'Back', go: back }], true, back);
   }
   interval(m, full) {
@@ -128,6 +128,9 @@ export class UI {
     this.drawRadar(m, p);
   }
   drawRadar(m, me) {
+    // fades when the play is behind it
+    const r = (this.radarBox ||= $('#radar').getBoundingClientRect()), under = (o, y) => { const q = this.app.view.project(o.x, y, o.z); return q.x > r.left - 20 && q.x < r.right + 20 && q.y > r.top - 10; };
+    const hide = under(m.ball, 0.2) || (me && under(me, 0.9)); if (hide !== this.radarDim) { this.radarDim = hide; $('#radar').style.opacity = hide ? 0.25 : 1; }
     const x = this.radar, W = 440, H = 288, X = (v) => W / 2 + (v / HALF_L) * (W / 2 - 14), Z = (v) => H / 2 + (v / HALF_W) * (H / 2 - 14);
     x.clearRect(0, 0, W, H); x.fillStyle = 'rgba(16,27,25,.62)'; x.beginPath(); x.roundRect(0, 0, W, H, 10); x.fill();
     x.strokeStyle = 'rgba(244,236,216,.4)'; x.lineWidth = 2; x.strokeRect(14, 14, W - 28, H - 28); x.beginPath(); x.moveTo(W / 2, 14); x.lineTo(W / 2, H - 14); x.stroke();

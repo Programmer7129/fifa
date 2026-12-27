@@ -21,7 +21,7 @@ npm run dev
 | ✕ | J | Pass to the team-mate you point at. Hold longer: firmer | Contain: stay in front of him, no tackle |
 | □ | H | Lofted pass or cross. Hold longer: further | Slide tackle |
 | △ | U | Through ball into space. Hold longer: deeper. L1 + △ goes over the top | Bring keeper out |
-| ○ | K | Shoot: the longer you hold, the harder and higher | Standing tackle. Keep holding: harder, but riskier |
+| ○ | K | Shoot: the longer you hold, the harder and higher | Standing tackle. Keep holding: harder, but riskier. High ball: clear it |
 | R2 | Shift | Sprint | Sprint |
 | R1 | L | Close control. R1 + ○ is a finesse shot | Second man presses |
 | L2 | O | Shield | Jockey |
@@ -31,11 +31,15 @@ npm run dev
 
 **Passing.** The bars are fitted to how long people actually hold the buttons in FIFA 23 (about 0.1 to 0.2 s), so small differences count; Tuning > Pass bar fill slows them down. The stick picks the man (white ring) and the hold decides how it is played. ✕: a dab rolls to him and he comes to meet it, a normal press arrives at a comfortable pace, a full bar is fizzed at him, which is quicker but harder to control. □: a short hold is floated and drops in front of him, a long one is driven beyond him; with two men in the same direction it goes for the one that suits the power. The blue ring shows where it will land. While a pass is on its way the receiver is locked on to the ball and you get him back the moment it is under control. Press ✕, □ or ○ before it arrives to play it first time.
 
-**Through balls.** △ plays into space, not to a man. The runner starts to go as soon as you press, holds the offside line until the ball is struck, then sprints on to it. The ball is weighted to reach him at about his own running pace; hold longer to send him deeper.
+**Through balls.** △ plays into space, not to a man. The runner starts to go as soon as you press, holds the offside line until the ball is struck, then sprints on to it. The ball is weighted to reach him at about his own running pace; hold longer to send him deeper. The pass looks for a lane that misses the markers near where you are pointing, and is dinked over the last man if the runner would win the race but the ground route is blocked.
 
 **Dribbling.** The ball is a separate object that only moves when a foot touches it. Sprinting pushes it further ahead, so it is quicker but easier to nick; R1 keeps it close.
 
 **Defending.** ○ steps in and stabs at the ball, □ slides. What happens depends on what you hit: ball first wins it, man first is a foul, nothing leaves you off balance. Best moment: just after he pushes the ball ahead of him. From behind is a gamble. Your man never tackles unless you press.
+
+**Ball in the air.** While a loose ball is off the ground nobody can tackle it, so the buttons kick instead: ○ clears it (first time, away from your goal), □ lofts it on.
+
+**Switching.** L1 gives you the man best placed to do something. Press again to move on to the next one who could; if nobody else could get there, you stay where you are. When a loose ball is heading for somebody else, the game moves you to him.
 
 **Shooting.** Around half to three quarters of the bar is the sweet spot. Into the red, it starts to sail over.
 
