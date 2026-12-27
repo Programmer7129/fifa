@@ -1,9 +1,12 @@
 import { TEAMS, pickKits } from './sim/teams.js';
 import { DIFFICULTY, HALF_L, HALF_W } from './sim/constants.js';
 import { CAMERAS } from './render/view.js';
+import { TUNE, TUNE_SPEC, applyTune, resetTune } from './sim/tune.js';
+import { fillTime } from './sim/user.js';
 
 const $ = (s) => document.querySelector(s);
-const GLYPH = { pad: { pass: '✕', shoot: '○', lob: '□', through: '△', l1: 'L1', r1: 'R1', l2: 'L2', r2: 'R2', move: 'LS', rs: 'RS', pause: 'Options', camera: 'Create' }, keys: { pass: 'J', shoot: 'K', lob: 'H', through: 'U', l1: 'Space', r1: 'L', l2: 'O', r2: 'Shift', move: 'WASD', rs: 'pad only', pause: 'Esc', camera: 'C' } };
+const GLYPH = { pad: { pass: '✕', shoot: '○', lob: '□', through: '△', l1: 'L1', r1: 'R1', l2: 'L2', r2: 'R2', move: 'LS', rs: 'RS', pause: 'Options', camera: 'Create', reset: 'D-pad ↓', skill: 'RS' }, keys: { pass: 'J', shoot: 'K', lob: 'H', through: 'U', l1: 'Space', r1: 'L', l2: 'O', r2: 'Shift', move: 'WASD', rs: 'pad only', pause: 'Esc', camera: 'C', reset: 'R', skill: 'I' } };
+const START = [[0, 'Halfway'], [22, '30 m out'], [33, 'Edge of the box']];
 const LENGTHS = [120, 180, 300, 360];
 
 export class UI {
@@ -11,16 +14,17 @@ export class UI {
     this.app = app; this.menu = $('#menu'); this.sel = 0; this.rows = []; this.radar = $('#radar').getContext('2d');
     this.opts = { home: 0, away: 1, level: 'normal', half: 180, cam: 0, sound: true, offside: true };
     try { Object.assign(this.opts, JSON.parse(localStorage.getItem('terrace-xi') || '{}')); } catch { /* storage unavailable */ }
+    try { applyTune(JSON.parse(localStorage.getItem('terrace-xi-tune') || '{}')); } catch { /* storage unavailable */ }
     if (!TEAMS[this.opts.home] || !TEAMS[this.opts.away] || !DIFFICULTY[this.opts.level] || !CAMERAS[this.opts.cam] || !LENGTHS.includes(this.opts.half)) Object.assign(this.opts, { home: 0, away: 1, level: 'normal', cam: 0, half: 180 });
   }
   save() { try { localStorage.setItem('terrace-xi', JSON.stringify(this.opts)); } catch { /* fine */ } }
   glyph(k) { return `<kbd>${GLYPH[this.app.input.pad ? 'pad' : 'keys'][k]}</kbd>`; }
 
   // ---------------------------------------------------------------- menus
-  show(html, rows, veil = true, back = null) {
+  show(html, rows, veil = true, back = null, dense = false) {
     this.rows = rows; this.back = back; this.sel = Math.min(this.sel, rows.length - 1);
     this.menu.className = veil ? 'veil' : '';
-    this.menu.innerHTML = `<div class="panel">${html}<div id="rows"></div><div class="pad"></div></div>`;
+    this.menu.innerHTML = `<div class="panel${dense ? ' dense' : ''}">${html}<div id="rows"></div><div class="pad"></div></div>`;
     this.draw();
   }
   hide() { this.menu.innerHTML = ''; this.menu.className = ''; this.rows = []; this.screen = null; }
@@ -31,6 +35,7 @@ export class UI {
       el.onmousemove = () => { if (this.sel !== i) { this.sel = i; [...box.children].forEach((e, k) => e.classList.toggle('sel', k === i)); } };
       el.onclick = (e) => { this.sel = i; const r = this.rows[i]; if (r.go) this.app.sound.start(), r.go(); else { r.change(e.target === el.querySelector('em') ? -1 : 1); this.save(); this.draw(); } };
     });
+    box.children[this.sel]?.scrollIntoView({ block: 'nearest' });
     this.padLine();
   }
   padLine() {
@@ -61,15 +66,34 @@ export class UI {
   }
   title() {
     this.screen = 'title'; this.sel = 0; const o = this.options();
-    this.show('<h1>Terrace XI</h1><p>Eleven a side under the lights. Pick a club and take on the computer.</p>', [{ label: 'Kick off', go: () => this.app.startMatch() }, o.home, o.away, o.level, o.half, o.camera, o.offside, o.sound, { label: 'Controls', go: () => this.controls('title') }]);
+    this.show('<h1>Terrace XI</h1><p>Eleven a side under the lights. Pick a club and take on the computer.</p>', [{ label: 'Kick off', go: () => this.app.startMatch() }, { label: 'Training ground', go: () => this.app.startPractice(4) }, o.home, o.away, o.level, o.half, o.camera, o.offside, o.sound, { label: 'Controls', go: () => this.controls('title') }]);
   }
   pause(note = '') {
-    this.screen = 'pause'; this.sel = 0; const o = this.options(), resume = () => this.app.resume();
-    this.show(`<h2>Paused</h2><p>${note}</p>`, [{ label: 'Resume', go: resume }, o.camera, o.offside, o.sound, { label: 'Controls', go: () => this.controls('pause') }, { label: 'Restart match', go: () => this.app.startMatch() }, { label: 'Quit to menu', go: () => this.app.toTitle() }], true, resume);
+    this.screen = 'pause'; this.sel = 0; const o = this.options(), resume = () => this.app.resume(), pr = this.app.match.practice;
+    if (pr) {
+      const m = this.app.match, N = [0, 4, 10], cyc = (arr, v, d) => arr[(arr.indexOf(v) + d + arr.length) % arr.length], xs = START.map((s) => s[0]);
+      return this.show(`<h2>Training ground</h2><p>${note || 'Change something, resume, and feel the difference straight away.'}</p>`, [{ label: 'Resume', go: resume }, { label: 'Tuning', go: () => this.tuning() },
+        { label: 'Defenders', value: () => pr.opponents || 'None', change: (d) => { pr.opponents = cyc(N, pr.opponents, d); m.practiceStart(m.practiceX); } },
+        { label: 'Start from', value: () => START.find((s) => s[0] === m.practiceX)[1], change: (d) => m.practiceStart(cyc(xs, m.practiceX, d)) },
+        o.camera, o.sound, { label: 'Controls', go: () => this.controls('pause') }, { label: 'Play a match', go: () => this.app.startMatch() }, { label: 'Quit to menu', go: () => this.app.toTitle() }], true, resume);
+    }
+    this.show(`<h2>Paused</h2><p>${note}</p>`, [{ label: 'Resume', go: resume }, o.camera, o.offside, o.sound, { label: 'Tuning', go: () => this.tuning() }, { label: 'Controls', go: () => this.controls('pause') }, { label: 'Restart match', go: () => this.app.startMatch() }, { label: 'Quit to menu', go: () => this.app.toTitle() }], true, resume);
+  }
+  /** Live sliders for everything that shapes the feel. "Copy settings" puts them on the clipboard to share. */
+  tuning() {
+    this.screen = 'tuning'; this.sel = 0;
+    const keep = () => { try { localStorage.setItem('terrace-xi-tune', JSON.stringify(TUNE)); } catch { /* fine */ } }, back = () => this.pause(), num = (v) => String(+v.toFixed(2));
+    const rows = Object.entries(TUNE_SPEC).map(([k, [label, def, lo, hi, step]]) => ({ label, value: () => num(TUNE[k]) + (Math.abs(TUNE[k] - def) > 1e-6 ? ` (was ${num(def)})` : ''), change: (d) => { TUNE[k] = Math.round(Math.min(hi, Math.max(lo, TUNE[k] + d * step)) * 1000) / 1000; keep(); } }));
+    const copy = { label: 'Copy settings', go: async () => {
+      const diff = Object.keys(TUNE_SPEC).filter((k) => TUNE[k] !== TUNE_SPEC[k][1]).map((k) => `${k} ${num(TUNE[k])}`), text = `Terrace XI tuning: ${diff.join(', ') || 'all defaults'}`; let ok = true;
+      try { await navigator.clipboard.writeText(text); } catch { ok = false; }
+      if (this.screen === 'tuning') $('.panel p').textContent = `${ok ? 'Copied: ' : 'Could not reach the clipboard. Your settings: '}${text}`;
+    } };
+    this.show('<h2>Tuning</h2><p>Left and right change a value. It applies at once and is remembered.</p>', [{ label: 'Back', go: back }, ...rows, copy, { label: 'Back to defaults', go: () => { resetTune(); keep(); this.draw(); } }], true, back, true);
   }
   controls(from) {
     this.screen = 'controls'; this.from = from; this.sel = 0; const g = (k) => this.glyph(k), back = () => (from === 'title' ? this.title() : this.pause());
-    const rows = [['move', 'Move and aim', 'Move'], ['pass', 'Pass (hold for longer)', 'Contain'], ['shoot', 'Shoot (hold for power)', 'Standing tackle'], ['lob', 'Lob or cross', 'Slide tackle'], ['through', 'Through ball', 'Bring keeper out'], ['r2', 'Sprint', 'Sprint'], ['l2', 'Shield the ball', 'Jockey'], ['l1', 'Send a runner', 'Switch player'], ['r1', 'With shoot: finesse', 'Second man presses'], ['rs', '', 'Switch by direction'], ['camera', 'Change camera', ''], ['pause', 'Pause', '']];
+    const rows = [['move', 'Move and aim', 'Move'], ['pass', 'Pass to the player you point at', 'Contain'], ['shoot', 'Shoot (hold longer: harder, higher)', 'Standing tackle'], ['lob', 'Lofted pass or cross', 'Slide tackle'], ['through', 'Through ball', 'Bring keeper out'], ['r2', 'Sprint', 'Sprint'], ['l2', 'Shield the ball', 'Jockey'], ['l1', 'Send a runner', 'Switch player'], ['r1', 'Close control (with shoot: finesse)', 'Second man presses'], ['skill', 'Flick forward: knock past. Sideways: cut. Back: drag back', 'Switch by direction'], ['camera', 'Change camera', ''], ['pause', 'Pause', '']];
     this.show(`<h2>Controls</h2><div class="controls"><span></span><h3>With the ball</h3><h3>Without it</h3>${rows.map(([k, a, d]) => `<div>${g(k)}</div><div>${a}</div><div>${d}</div>`).join('')}</div>`, [{ label: 'Back', go: back }], true, back);
   }
   interval(m, full) {
@@ -95,10 +119,11 @@ export class UI {
     if (p) {
       const s = view.project(p.x, 2.75, p.z); tag.style.transform = `translate(${s.x}px,${s.y}px) translate(-50%,-100%)`; set('#who', p.name.split(' ').pop());
       const c = u.charge, q = p.pending; $('#bar').style.visibility = c || q ? 'visible' : 'hidden';
-      const f = c ? Math.min(1, c.t / 0.85) : q ? q.power : 0, i = $('#bar i'); i.style.width = `${f * 100}%`; i.style.background = f > 0.88 ? '#ff5a36' : '#ffe066';
+      const f = c ? Math.min(1, c.t / fillTime(c.a)) : q ? q.power : 0, i = $('#bar i'); i.style.width = `${f * 100}%`; i.style.background = f > 0.88 && (!c || c.a === 'shoot') ? '#ff5a36' : '#ffe066';
     }
     const mine = m.phase === 'restart' && m.owner === p, g = (k) => this.glyph(k);
-    const html = !mine ? '' : m.restart.type === 'penalty' ? `${g('move')} Aim ${g('shoot')} Shoot` : m.restart.type === 'throwin' ? `${g('move')} Aim ${g('pass')} Short ${g('lob')} Long` : `${g('move')} Aim ${g('pass')} Pass ${g('lob')} Lob${m.restart.type === 'freekick' ? ` ${g('shoot')} Shoot` : ''}`;
+    $('#bug').hidden = !!m.practice;
+    const html = m.practice && m.phase === 'play' ? `${g('reset')} Start again ${g('pause')} Tuning` : !mine ? '' : m.restart.type === 'penalty' ? `${g('move')} Aim ${g('shoot')} Shoot` : m.restart.type === 'throwin' ? `${g('move')} Aim ${g('pass')} Short ${g('lob')} Long` : `${g('move')} Aim ${g('pass')} Pass ${g('lob')} Lob${m.restart.type === 'freekick' ? ` ${g('shoot')} Shoot` : ''}`;
     if (this.promptHtml !== html) { this.promptHtml = html; $('#prompt').innerHTML = html; }
     this.drawRadar(m, p);
   }

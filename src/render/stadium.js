@@ -6,8 +6,8 @@ const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness
 
 export function buildStadium(scene, crowdScale = 1) {
   const g = new THREE.Group(); scene.add(g);
-  const uniforms = { uTime: { value: 0 }, uHype: { value: 0 } };
-  sky(scene); pitch(g); lines(g); goals(g); hoardings(g);
+  const uniforms = { uTime: { value: 0 }, uHype: { value: 0 }, uHit: { value: new THREE.Vector4(0, 0, 0, 0) }, uHitDir: { value: new THREE.Vector3() }, uHitT: { value: 9 } };
+  sky(scene); pitch(g); lines(g); goals(g, uniforms); hoardings(g);
   stands(g, uniforms, crowdScale); town(g); floodlights(g);
   return { uniforms };
 }
@@ -87,7 +87,22 @@ function netTexture() {
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t;
 }
 
-function goals(g) {
+/** The netting bulges where the ball strikes it, then swings back. */
+function netMaterial(map, uniforms) {
+  const mat = new THREE.MeshBasicMaterial({ map, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false });
+  mat.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, { uHit: uniforms.uHit, uHitDir: uniforms.uHitDir, uHitT: uniforms.uHitT });
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform vec4 uHit; uniform vec3 uHitDir; uniform float uHitT;')
+      .replace('#include <project_vertex>', `vec4 wp = modelMatrix * vec4(transformed, 1.);
+      float r = distance(wp.xyz, uHit.xyz), near = exp(-r * r * 1.6), t = uHitT;
+      float swing = near * exp(-t * 3.2) * cos(t * 9.) + .22 * exp(-r * .7) * exp(-t * 2.4) * sin(t * 17. - r * 5.);
+      wp.xyz += uHitDir * swing * uHit.w * smoothstep(0., .05, t);
+      vec4 mvPosition = viewMatrix * wp; gl_Position = projectionMatrix * mvPosition;`);
+  };
+  return mat;
+}
+
+function goals(g, uniforms) {
   const white = std('#ffffff', { roughness: 0.35 }), tex = netTexture();
   for (const s of [-1, 1]) {
     const x = s * HALF_L, W = GOAL.halfW + 0.06, H = GOAL.h + 0.06;
@@ -96,7 +111,7 @@ function goals(g) {
     const bx = x + s * GOAL.depth; for (const z of [-W, W]) { bar(H, bx, H / 2, z, 'y', 0.03); bar(GOAL.depth, x + s * GOAL.depth / 2, H, z, 'x', 0.025); }
     const net = (w, h, set) => {
       const t = tex.clone(); t.repeat.set(w / 0.16, h / 0.16); t.needsUpdate = true;
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: t, alphaMap: null, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false })); set(m); g.add(m);
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h, Math.ceil(w * 4), Math.ceil(h * 4)), netMaterial(t, uniforms)); set(m); g.add(m);
     };
     net(W * 2, H, (m) => { m.position.set(bx, H / 2, 0); m.rotation.y = Math.PI / 2; });
     net(W * 2, GOAL.depth, (m) => { m.position.set(x + s * GOAL.depth / 2, H, 0); m.rotation.set(-Math.PI / 2, 0, Math.PI / 2); });

@@ -8,11 +8,15 @@ export const SPOT = 11;
 export const BALL_R = 0.11;
 export const DT = 1 / 60;
 
+// think: seconds between decisions, react: how late defenders read a change of direction
 export const DIFFICULTY = {
-  easy: { label: 'Sunday League', think: 0.85, err: 2.2, tackle: 0.4, pace: 0.9, gk: 0.72 },
-  normal: { label: 'Professional', think: 0.4, err: 1.15, tackle: 1.0, pace: 0.98, gk: 1.0 },
-  hard: { label: 'Continental', think: 0.24, err: 0.8, tackle: 1.45, pace: 1.02, gk: 1.1 },
+  easy: { label: 'Sunday League', think: 0.95, react: 0.42, err: 2.2, tackle: 0.35, pace: 0.89, gk: 0.76 },
+  normal: { label: 'Semi-pro', think: 0.55, react: 0.27, err: 1.45, tackle: 0.65, pace: 0.95, gk: 0.94 },
+  hard: { label: 'Professional', think: 0.36, react: 0.19, err: 1.05, tackle: 1.0, pace: 1.0, gk: 1.04 },
+  elite: { label: 'Continental', think: 0.2, react: 0.1, err: 0.75, tackle: 1.6, pace: 1.05, gk: 1.18 },
 };
+/** Your own team-mates, whatever the difficulty. */
+export const MATES = { label: '', think: 0.36, react: 0.16, err: 1.0, tackle: 1.2, pace: 1.0, gk: 1.06 };
 
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 export const lerp = (a, b, t) => a + (b - a) * t;

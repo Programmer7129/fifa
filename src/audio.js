@@ -23,6 +23,16 @@ export class Sound {
     o.frequency.setValueAtTime(150 + p * 90, t); o.frequency.exponentialRampToValueAtTime(48, t + 0.09); const e = this.env(o, 0.2 + p * 0.55, 0.002, 0.11); o.start(); o.stop(e);
     const s = c.createBufferSource(), f = c.createBiquadFilter(); s.buffer = this.noise; f.type = 'highpass'; f.frequency.value = 1400; s.connect(f); const e2 = this.env(f, 0.1 + p * 0.35, 0.001, 0.035); s.start(0, Math.random() * 3); s.stop(e2);
   }
+  /** A boot brushing the ball while dribbling, or the ball landing on turf. */
+  tap(p = 0.2, low = false) {
+    if (!this.ctx || !this.on) return; const c = this.ctx, o = c.createOscillator(), t = c.currentTime;
+    o.frequency.setValueAtTime(low ? 110 : 190 + p * 80, t); o.frequency.exponentialRampToValueAtTime(low ? 50 : 80, t + 0.05); const e = this.env(o, 0.05 + p * 0.22, 0.002, low ? 0.09 : 0.05); o.start(); o.stop(e);
+  }
+  /** Ball into netting, or a sharp change of direction. */
+  swish(g = 0.3, f0 = 2600, len = 0.28) {
+    if (!this.ctx || !this.on) return; const c = this.ctx, s = c.createBufferSource(), f = c.createBiquadFilter(), t = c.currentTime;
+    s.buffer = this.noise; f.type = 'bandpass'; f.Q.value = 0.8; f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f0 * 0.4, t + len); s.connect(f); const e = this.env(f, g, 0.01, len); s.start(0, Math.random() * 3); s.stop(e);
+  }
   post() { if (!this.ctx || !this.on) return; for (const f of [510, 1270, 2140]) { const o = this.ctx.createOscillator(); o.frequency.value = f; const e = this.env(o, 0.16, 0.001, 0.5); o.start(); o.stop(e); } }
   whistle(long, soft) {
     if (!this.ctx || !this.on) return; const c = this.ctx;

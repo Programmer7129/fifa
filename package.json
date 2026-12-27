@@ -1,6 +1,6 @@
 {
   "name": "terrace-xi",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "An original 11-a-side football game that runs locally in the browser.",

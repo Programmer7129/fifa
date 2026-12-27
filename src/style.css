@@ -54,3 +54,4 @@ kbd { display: inline-grid; place-items: center; min-width: 26px; height: 26px; 
 .final { display: flex; gap: 18px; align-items: baseline; font-size: 26px; font-weight: 800; } .final b { font-size: 60px; line-height: 1; font-weight: 900; font-stretch: 118%; }
 .scorers { color: var(--mute); margin-top: 8px; font-size: 15px; }
 @media (prefers-reduced-motion: reduce) { #banner { transition: none; } }
+.dense .row { min-height: 31px; font-size: 15px; } .dense .row em { padding: 2px 8px; } .dense .row.go { min-height: 36px; font-size: 16px; } .dense p { margin-bottom: 12px; overflow-wrap: anywhere; } .dense .pad { margin-top: 10px; }

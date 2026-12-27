@@ -1,5 +1,6 @@
-import { HALF_L, HALF_W, GOAL, BOX, clamp, lerp, hyp } from './constants.js';
+import { HALF_L, HALF_W, GOAL, clamp, lerp, hyp } from './constants.js';
 import { startKick, laneBlock } from './kicks.js';
+import { TUNE } from './tune.js';
 
 const go = (p, x, z, sprint = false, stop = 0.5) => {
   const dx = x - p.x, dz = z - p.z, d = hyp(dx, dz);
@@ -35,11 +36,13 @@ function thinkTeam(m, team, dt) {
   const live = m.phase === 'play';
 
   // who goes to the ball
-  let chase = null, cover = null;
-  if (live && (!own || own.team !== t) && !(own && own.hands)) {
+  let chase = null, cover = null, rec = null;
+  // nobody reads a pass the instant it is struck
+  const caught = !own && m.lastKicker && m.lastKicker.team !== t && m.time - m.kickTime < 0.22 + team.level.react;
+  if (live && !caught && (!own || own.team !== t) && !(own && own.hands)) {
     const list = ps.filter((p) => p.role !== 'GK' && !m.flagged.has(p) && p.state !== 'down')
       .map((p) => ({ p, n: m.intercept(p) })).sort((a, c) => a.n.t - c.n.t);
-    const rec = !own && m.receiver && m.receiver.team === t ? list.find((e) => e.p === m.receiver) : null;
+    rec = !own && m.receiver && m.receiver.team === t ? list.find((e) => e.p === m.receiver) : null;
     chase = rec || list[0]; cover = list.find((e) => e !== chase);
     // leave the ball to the user's man only while he is really going for it
     if (user && !rec && chase && user.player !== chase.p) {
@@ -58,11 +61,15 @@ function thinkTeam(m, team, dt) {
 
     if (chase && chase.p === p) {
       if (own) press(m, p, team, dt, !user || user.support ? 1 : 0.75);
-      else go(p, chase.n.x, chase.n.z, chase.n.t > 0.35, 0.15);
+      else { const n = rec ? m.meetPoint(p) : chase.n; go(p, n.x, n.z, chase.n.t > 0.35, 0.15); }
       continue;
     }
-    // a second man helps the user out: on request, or when the ball comes right past him
-    if (user && own && own.team !== t && cover?.p === p && (user.support || hyp(p.x - b.x, p.z - b.z) < 2.5)) { press(m, p, team, dt, user.support ? 1 : 0.5); continue; }
+    // a second man helps the user out: on request, when the ball comes right past him, or when the user's man
+    // is off the pace or on the wrong side and would otherwise leave the way to goal open
+    if (user && own && own.team !== t && cover?.p === p) {
+      const u = user.player, ug = hyp(u.x + dir * HALF_L, u.z), bg = hyp(b.x + dir * HALF_L, b.z), beaten = hyp(u.x - b.x, u.z - b.z) > 2.6 || ug > bg + 0.5;
+      if (user.support || beaten || hyp(p.x - b.x, p.z - b.z) < 2.5) { press(m, p, team, dt, user.support ? 1 : beaten ? 0.8 : 0.5); continue; }
+    }
 
     if (has) {
       let { x, z } = h;
@@ -78,6 +85,8 @@ function thinkTeam(m, team, dt) {
         // ball is wide: attack the box
         const slot = [[9, 1], [7, -4], [12, 5], [16, -2], [18, 8]][p.k % 5];
         x = Math.min(HALF_L - slot[0], line - 0.3) * dir; z = slot[1] * -Math.sign(b.z);
+      } else if (own && own.team === t && live && hyp(p.x - own.x, p.z - own.z) < 24 && hyp(p.x - h.x, p.z - h.z) < 14) {
+        ({ x, z } = support(m, p, own, h, dir));
       } else if (own && hyp(p.x - own.x, p.z - own.z) < 7) { // give the man on the ball room
         x += (p.x - own.x) * 0.8; z += (p.z - own.z) * 0.8;
       }
@@ -109,14 +118,30 @@ function thinkTeam(m, team, dt) {
   if (m.phase === 'restart') for (const p of ps) m.keepLegal(p);
 }
 
+/** Shuffle a few metres off the set position to where the man on the ball can actually find him. */
+function support(m, p, own, h, dir) {
+  if (p.supT > m.time && p.sup) return p.sup;
+  p.supT = m.time + 0.35 + m.rng() * 0.2;
+  let best = h, bs = -1e9;
+  for (let i = 0; i < 9; i++) {
+    const a = (i / 8) * Math.PI * 2, r = i === 8 ? 0 : 5, x = clamp(h.x + Math.cos(a) * r, -HALF_L + 3, HALF_L - 3), z = clamp(h.z + Math.sin(a) * r, -HALF_W + 2, HALF_W - 2);
+    const d = hyp(x - own.x, z - own.z), s = Math.min(m.nearestOpp(p, x, z).d, 7) * 0.5 - laneBlock(m, p.team, own.x, own.z, x, z) * 2.5
+      - Math.max(0, 9 - d) * 0.5 - Math.max(0, d - 20) * 0.1 + (x - own.x) * dir * 0.03 - hyp(x - p.x, z - p.z) * 0.08;
+    if (s > bs) { bs = s; best = { x, z }; }
+  }
+  return (p.sup = best);
+}
+
 /** Close the ball carrier down from the goal side and tackle when it's on. */
 export function press(m, p, team, dt, bite) {
   const o = m.owner, b = m.ball; if (!o) return;
+  const human = !!m.userOf(p), s = (!human && m.seen(team.level.react)) || { x: b.x, z: b.z, vx: o.vx, vz: o.vz };
+  if (!human) bite *= TUNE.pressure;
   const gx = -team.dir * HALF_L, d = hyp(p.x - b.x, p.z - b.z);
-  const l = hyp(gx - b.x, b.z) || 1, lead = clamp(d * 0.09, 0, 0.7), gap = d > 4 ? 1.8 : 0.55;
-  go(p, b.x + o.vx * lead + ((gx - b.x) / l) * gap, b.z + o.vz * lead - (b.z / l) * gap, d > 2.5 || hyp(o.vx, o.vz) > 5.5, 0.1);
+  const l = hyp(gx - b.x, b.z) || 1, lead = clamp(d * 0.09, 0, 0.7) + (human ? 0 : team.level.react * 0.6), gap = d > 4 ? 1.9 : 0.8;
+  go(p, s.x + s.vx * lead + ((gx - s.x) / l) * gap, s.z + s.vz * lead - (s.z / l) * gap, d > 3 || hyp(o.vx, o.vz) > 5.8, 0.1);
   if (p.tackleCool > 0 || o.hands) return;
-  if (d < 1.35 && m.rng() < dt * 2.1 * team.level.tackle * bite) m.tackle(p, false);
+  if (d < 1.4 && m.rng() < dt * (1.3 + 3 * clamp(hyp(o.x - b.x, o.z - b.z) - 0.6, 0, 1)) * team.level.tackle * bite) m.tackle(p, false);
   else if (d < 2.3 && d > 1.4 && hyp(o.vx, o.vz) > 6 && m.rng() < dt * 0.12 * team.level.tackle * bite) m.tackle(p, true);
 }
 
@@ -142,12 +167,12 @@ function keeper(m, p, team, dt) {
       }
     }
     if (hit && Math.abs(hit.z) < GOAL.halfW + 1.2 && hit.y < 3 && hit.t < 1.6) {
-      if (!p.react || p.react.id !== m.kickId) p.react = { id: m.kickId, t: (0.25 + m.rng() * 0.13) / team.level.gk, err: m.rng.gauss() * 0.28 / team.level.gk };
+      if (!p.react || p.react.id !== m.kickId) p.react = { id: m.kickId, t: (0.29 + m.rng() * 0.13) / team.level.gk, err: m.rng.gauss() * 0.28 / team.level.gk };
       p.react.t -= dt;
       if (p.react.t > 0) { p.wish.mag = 0; p.wish.face = Math.atan2(b.vz * -1, b.vx * -1); return; }
       const dz = hit.z + p.react.err - p.z, need = Math.abs(dz) - 0.65;
       if (need > 0 && (need > hit.t * 3.6 || hit.t < 0.32)) {
-        p.dive = { vx: 0, vz: Math.sign(dz) * clamp(Math.abs(dz) / Math.max(hit.t, 0.18), 1.5, 5.4), side: Math.sign(dz) * dir, high: clamp(hit.y / 2.2, 0, 1) };
+        p.dive = { vx: 0, vz: Math.sign(dz) * clamp(Math.abs(dz) / Math.max(hit.t, 0.18), 1.5, 5.9 * team.level.gk), side: Math.sign(dz) * dir, high: clamp(hit.y / 2.2, 0, 1) };
         p.dir = dir > 0 ? 0 : Math.PI;
         m.setState(p, 'dive', 0.7);
       } else { go(p, p.x, hit.z, false, 0.05); p.wish.face = Math.atan2(b.z - p.z, b.x - p.x); }
@@ -180,6 +205,8 @@ function keeper(m, p, team, dt) {
 export function thinkOwner(m, p, dt) {
   const team = m.teams[p.team], dir = team.dir, r = m.rng, gx = m.goalX(p.team);
   p.held = (p.held || 0) + dt; p.think -= dt;
+  const hurry = team.level.react * 0.8; // closed down: make your mind up
+  if (p.think > hurry && !p.hands && m.nearestOpp(p).d < 2.9) p.think = hurry;
   if (p.pending) return;
   const restart = m.phase === 'restart' ? m.restart.type : null;
   if (restart && p.think > 0) return;
@@ -199,9 +226,9 @@ export function thinkOwner(m, p, dt) {
     const a1 = Math.atan2(GOAL.halfW - p.z, Math.abs(gx - p.x)), a0 = Math.atan2(-GOAL.halfW - p.z, Math.abs(gx - p.x));
     const angle = a1 - a0, block = laneBlock(m, p.team, p.x, p.z, gx, 0);
     const v = angle * 1.5 - Math.min(block, 2.2) * 0.12 + (press.d < 1.5 ? 0.05 : 0);
-    if (v > 0.42 + r() * 0.25 || (v > 0.24 && r() < 0.2)) {
+    if (v > 0.4 + r() * 0.24 || (v > 0.22 && r() < 0.2)) {
       const fin = dist > 13 && r() < 0.35;
-      return startKick(m, p, { type: fin ? 'finesse' : 'shot', dx: dir, dz: 0, power: clamp(0.25 + r() * 0.35 + dist * 0.008, 0, 0.8), aim: (r() < 0.72 ? -Math.sign(p.z || 1) : Math.sign(p.z || 1)) * (0.45 + r() * 0.48) });
+      return startKick(m, p, { type: fin ? 'finesse' : 'shot', dx: dir, dz: 0, power: clamp(0.4 + r() * 0.3 + dist * 0.006, 0, 0.88), aim: (r() < 0.72 ? -Math.sign(p.z || 1) : Math.sign(p.z || 1)) * (0.45 + r() * 0.48) });
     }
   }
 
@@ -216,11 +243,10 @@ export function thinkOwner(m, p, dt) {
     const block = laneBlock(m, p.team, p.x, p.z, x, z);
     const inBox = hyp(gx - x, z) < 17;
     const base = prog * 0.045 + open * 0.22 + (inBox ? 0.9 : 0) - (q.role === 'GK' ? 1.6 : 0) - (p.team === q.team && q.x * dir < -30 ? 0.6 : 0);
-    let s = base - block * 1.6 - Math.abs(d - 14) * 0.018, type = 'pass';
-    if (d > 17) { const l = base - 0.55 - d * 0.012 + (inBox && Math.abs(p.z) > 12 ? 0.7 : 0); if (l > s) { s = l; type = 'lob'; } }
+    let s = base - block * 1.6 - Math.abs(d - 13) * 0.03, type = 'pass';
+    if (d > 17) { const l = base - 0.8 - d * 0.012 + (inBox && Math.abs(p.z) > 12 ? 0.7 : 0); if (l > s) { s = l; type = 'lob'; } }
     if (q.runT > 0 && prog > 4 && line < 40 && !p.hands && !restart) {
-      const tx = q.x + dir * 11, tb = laneBlock(m, p.team, p.x, p.z, tx, z);
-      const th = base + 0.75 - tb * 1.5; if (th > s) { s = th; type = 'through'; }
+      const th = base + 0.75 - laneBlock(m, p.team, p.x, p.z, q.x + dir * 11, z) * 1.5; if (th > s) { s = th; type = 'through'; }
     }
     s += r() * 0.35;
     if (s > bs) { bs = s; best = { q, type, d }; }
@@ -255,6 +281,7 @@ function dribble(m, p, team, gx) {
   if (!best) { p.wish.x = -Math.sign(p.x); p.wish.z = -Math.sign(p.z); p.wish.mag = 1; return; }
   p.wish.x = best.cx; p.wish.z = best.cz; p.wish.mag = 1;
   const o = m.nearestOpp(p);
+  p.close = o.d < 2.4 && m.teams[p.team].level.think < 0.6;
+  if (o.d < 2.3 && (o.p.x - p.x) * dir > 0.3 && m.rng() < 0.012 / team.level.think * 0.4) m.doSkill(p, p.dir + (Math.sin(p.dir) * dir > 0 ? -1 : 1) * 1.3 * dir);
   p.wish.sprint = o.d > 3.5 || (best.cx * dir > 0.7 && (o.p.x - p.x) * dir < 0);
 }
-export { BOX };

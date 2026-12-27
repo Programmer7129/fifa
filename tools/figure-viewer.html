@@ -1,0 +1,18 @@
+<!doctype html>
+<!-- Dev only: run `npx vite` and open /tools/figure-viewer.html. Not part of the game build. -->
+<meta charset="utf-8"><title>Player viewer</title>
+<style>
+  body { margin: 0; background: #2c3a30; color: #eee; font: 14px "Archivo Variable", system-ui, sans-serif; overflow: hidden }
+  form { position: fixed; left: 12px; top: 12px; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; background: #0008; padding: 8px 12px; border-radius: 6px }
+  label { display: flex; gap: 6px; align-items: center } canvas { display: block }
+</style>
+<form id="ui">
+  <label>Move <select name="act"></select></label>
+  <label>Speed <input name="speed" type="range" min="0" max="9.5" step="0.1" value="6.5"><output id="sp"></output></label>
+  <label>Camera <select name="cam"><option>side</option><option>front</option><option>back</option><option>close</option><option>game</option></select></label>
+  <label>Player <input name="who" type="number" min="0" max="21" value="7" style="width:4em"></label>
+  <label>Time <input name="rate" type="range" min="0.05" max="1" step="0.05" value="1"></label>
+  <label><input name="run" type="checkbox" checked> play</label>
+</form>
+<canvas id="c"></canvas>
+<script type="module" src="./figure-viewer.js"></script>

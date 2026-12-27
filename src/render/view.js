@@ -5,9 +5,9 @@ import { Figure, KEEPER_KITS } from './figure.js';
 import { buildStadium } from './stadium.js';
 
 export const CAMERAS = [
-  { id: 'broadcast', label: 'Broadcast', fov: 27, h: 20, back: 45, track: 0.42 },
-  { id: 'close', label: 'Close', fov: 27, h: 13, back: 31, track: 0.8 },
-  { id: 'high', label: 'Tactical', fov: 30, h: 36, back: 46, track: 0.35 },
+  { id: 'broadcast', label: 'Broadcast', fov: 27, h: 14.5, back: 33, track: 0.72 },
+  { id: 'close', label: 'Close', fov: 28, h: 9, back: 21, track: 0.92 },
+  { id: 'high', label: 'Wide', fov: 27, h: 21, back: 46, track: 0.42 },
 ];
 
 export class View {
@@ -44,7 +44,7 @@ export class View {
     }
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, emissive: '#ffffff', emissiveIntensity: 0.06 }));
-    m.scale.setScalar(1.4); m.castShadow = true; return m;
+    m.scale.setScalar(1.27); m.castShadow = true; return m;
   }
 
   makeMarks() {
@@ -53,7 +53,14 @@ export class View {
     const cone = mk(new THREE.ConeGeometry(0.2, 0.34, 4), '#ffe066', 1); cone.rotation.x = Math.PI;
     const next = mk(new THREE.RingGeometry(0.5, 0.58, 32), '#ffffff', 0.5); next.rotation.x = -Math.PI / 2;
     const arrow = mk(new THREE.CircleGeometry(0.3, 3), '#ffe066', 0.9); arrow.rotation.x = -Math.PI / 2;
-    return { ring, cone, next, arrow };
+    const target = mk(new THREE.RingGeometry(0.62, 0.72, 40), '#ffffff', 0.85); target.rotation.x = -Math.PI / 2;
+    // a short streak behind a ball that has been hit hard
+    const N = this.trailN = 12, geo = new THREE.BufferGeometry(), idx = [];
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 6), 3)); geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(N * 8), 4));
+    for (let i = 0; i < N - 1; i++) idx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
+    geo.setIndex(idx); this.trail = Array.from({ length: N }, () => new THREE.Vector3());
+    const streak = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false })); streak.frustumCulled = false; this.scene.add(streak);
+    return { ring, cone, next, arrow, target, streak };
   }
 
   setMatch(m) {
@@ -63,11 +70,38 @@ export class View {
     this.cut = true;
   }
 
+  netHit(e) {
+    const u = this.stadium.uniforms, side = Math.sign(e.x), back = Math.abs(e.x) > HALF_L + 1.5;
+    u.uHit.value.set(e.x, e.y, e.z, clamp(e.power / 26, 0.15, 1) * 0.75); u.uHitT.value = 0;
+    u.uHitDir.value.set(back ? side : side * 0.25, e.y > 2.2 ? 0.9 : 0, back ? 0 : Math.sign(e.z) * 0.9);
+  }
+
+  /** Lay the streak along where the ball has just been, always facing the camera. */
+  drawTrail(speed, moved) {
+    const T = this.trail, k = this.marks.streak, at = this.ball.position;
+    if (moved > 4) for (const p of T) p.copy(at); // a cut, not a kick
+    for (let i = T.length - 1; i > 0; i--) T[i].copy(T[i - 1]);
+    T[0].copy(at);
+    this.streakOn = lerp(this.streakOn || 0, clamp((speed - 17) / 9, 0, 1), 0.25); k.visible = this.streakOn > 0.02;
+    if (!k.visible) return;
+    const P = k.geometry.attributes.position, C = k.geometry.attributes.color, dir = new THREE.Vector3(), eye = new THREE.Vector3(), side = new THREE.Vector3();
+    for (let i = 0; i < T.length; i++) {
+      dir.subVectors(T[Math.max(0, i - 1)], T[Math.min(T.length - 1, i + 1)]); eye.subVectors(this.camera.position, T[i]); side.crossVectors(dir, eye);
+      const f = 1 - i / (T.length - 1), w = 0.13 * f; if (side.lengthSq() > 1e-9) side.normalize().multiplyScalar(w);
+      P.setXYZ(i * 2, T[i].x + side.x, T[i].y + side.y, T[i].z + side.z); P.setXYZ(i * 2 + 1, T[i].x - side.x, T[i].y - side.y, T[i].z - side.z);
+      for (const j of [0, 1]) C.setXYZW(i * 2 + j, 1, 0.97, 0.88, 0.42 * f * f * this.streakOn);
+    }
+    P.needsUpdate = C.needsUpdate = true;
+  }
+
   render(m, alpha, dt, time, { attract = false, aim = null } = {}) {
     const b = m.ball, bx = lerp(b.px ?? b.x, b.x, alpha), by = lerp(b.py ?? b.y, b.y, alpha), bz = lerp(b.pz ?? b.z, b.z, alpha);
-    this.ball.position.set(bx, by * 1.0 + 0.044, bz);
-    const sp = Math.hypot(b.vx, b.vz);
-    if (sp > 0.05 && !m.owner?.hands) { this.v.set(b.vz / sp, 0, -b.vx / sp); this.ball.rotateOnWorldAxis(this.v, (sp * dt) / 0.15); }
+    const moved = Math.hypot(this.ball.position.x - bx, this.ball.position.z - bz);
+    this.ball.position.set(bx, by + 0.03, bz);
+    const spin = Math.hypot(b.wx, b.wy, b.wz); // drawn a little slower than real, or it only shimmers
+    if (spin > 0.3) this.ball.rotateOnWorldAxis(this.v.set(b.wx / spin, b.wy / spin, b.wz / spin), Math.min(spin * 0.75 * dt, 1.1));
+    if (dt > 0) this.drawTrail(Math.hypot(b.vx, b.vy, b.vz), moved);
+    this.stadium.uniforms.uHitT.value += dt;
     m.players.forEach((p, i) => this.figures[i].update(m, p, alpha, dt, time));
 
     const u = m.users[0], k = this.marks, on = u?.player && !attract && m.phase !== 'goal' && !u.player.off;
@@ -76,16 +110,20 @@ export class View {
       const p = u.player, x = lerp(p.px, p.x, alpha), z = lerp(p.pz, p.z, alpha);
       k.ring.position.set(x, 0.03, z); k.cone.position.set(x, 2.35 + Math.sin(time * 5) * 0.05, z); k.cone.rotation.y = time * 2;
     }
-    k.arrow.visible = !!(on && aim);
+    // white ring: who a pass would go to right now. While a pass is on its way the receiver's own ring turns white: he is locked on.
+    const t = on && u.target && !u.target.off ? u.target : null; k.target.visible = !!t;
+    if (t) { k.target.position.set(lerp(t.px, t.x, alpha), 0.032, lerp(t.pz, t.z, alpha)); k.target.scale.setScalar(1 + Math.sin(time * 9) * 0.05); }
+    k.ring.material.color.set(on && u.locked ? '#ffffff' : '#ffe066'); k.cone.material.color.copy(k.ring.material.color);
+    k.arrow.visible = !!(on && aim && !u.locked);
     if (k.arrow.visible) { const a = Math.atan2(aim.z, aim.x); k.arrow.position.set(k.ring.position.x + Math.cos(a) * 1.15, 0.035, k.ring.position.z + Math.sin(a) * 1.15); k.arrow.rotation.z = -a; }
     k.next.visible = !!(on && u.next && u.next !== u.player);
     if (k.next.visible) k.next.position.set(u.next.x, 0.03, u.next.z);
 
     // camera
     const c = CAMERAS[this.mode], snap = this.cut; this.cut = false;
-    let lx = clamp(bx + clamp(b.vx, -16, 16) * 0.22, -HALF_L + 9, HALF_L - 9), lz = clamp(bz, -26, 26);
+    let lx = clamp(bx + clamp(b.vx, -14, 14) * 0.22, -HALF_L + 7, HALF_L - 7), lz = clamp(bz, -26, 26);
     if (m.phase === 'goal' && m.phaseT > 1) { lx = m.scorer.x; lz = m.scorer.z; }
-    let ex, ey, ez, fov = c.fov, rate = m.phase === 'goal' ? 2.2 : 4;
+    let ex, ey, ez, fov = c.fov, rate = m.phase === 'goal' ? 2.2 : 3.4;
     if (attract) { const t = time * 0.05; ex = Math.sin(t) * 46; ey = 17; ez = 52; lx = lx * 0.5; lz = lz * 0.4 - 4; fov = 34; rate = 1; } else if (m.phase === 'goal' && m.phaseT > 1) { ex = lx * 0.8; ey = 6; ez = lz + (lz > 5 ? -1 : 1) * 20; fov = 30; if (lz > 5) { ex = lx * 0.45; } } else { ex = lx * 0.9; ey = c.h; ez = lz * c.track + c.back; if (lz > 0 && c.track > 0.5) ez += lz * 0.15; if (m.phase === 'restart' && bz > 24) { ez += 14; ey += 3; lz += 6; } }
     const f = snap ? 1 : 1 - Math.exp(-dt * rate);
     this.look.lerp(this.v.set(lx, 0.8, lz * (attract ? 1 : c.track + 0.2) - (attract ? 0 : 2)), f); this.eye.lerp(this.v.set(ex, ey, ez), f);

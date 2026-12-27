@@ -1,98 +1,139 @@
 import { HALF_L, clamp, hyp } from './constants.js';
-import { startKick } from './kicks.js';
+import { startKick, pickTarget } from './kicks.js';
 import { press } from './ai.js';
+import { TUNE } from './tune.js';
 
-export const makeUser = (team) => ({ team, player: null, charge: null, support: false, rush: false, next: null });
+export const makeUser = (team) => ({ team, player: null, charge: null, support: false, rush: false, next: null, target: null, locked: false, flick: null });
 
 export const emptyInput = () => ({ x: 0, z: 0, rx: 0, rz: 0, sprint: false, jockey: false, l1: false, r1: false, held: {}, pressed: {}, released: {} });
 
 const ACTIONS = ['pass', 'shoot', 'lob', 'through'];
-const FULL = 0.85; // seconds to fill the power bar
+/** Seconds to fill the bar: shots use the tunable, passes fill quicker because power is mostly automatic. */
+export const fillTime = (a) => (a === 'shoot' ? TUNE.shotFill : 0.6);
 
 export function driveUsers(m, inputs, dt) {
   m.users.forEach((u, i) => drive(m, u, inputs[i] || emptyInput(), dt));
 }
 
 function drive(m, u, inp, dt) {
-  u.support = false; u.rush = false;
+  u.support = false; u.rush = false; u.target = null; u.locked = false;
   if (m.phase !== 'play' && m.phase !== 'restart') { u.charge = null; return; }
   const own = m.owner, mates = m.active(u.team).filter((p) => p.role !== 'GK' || p === own);
   if (!u.player || u.player.off || (u.player.role === 'GK' && own !== u.player)) u.player = bestDefender(m, u, mates);
-  const attacking = own ? own.team === u.team : m.poss === u.team || (m.lastTouch?.team === u.team && !m.receiver);
-  u.next = attacking ? null : bestDefender(m, u, mates.filter((p) => p !== u.player));
 
+  // A pass is on its way to one of ours: he is the user's man and he is locked on to it. Nothing the stick
+  // does can pull him off the ball until it is under control. The stick only says where to go next.
+  const coming = !own && m.phase === 'play' && m.receiver?.team === u.team ? m.receiver : null;
+  if (coming) { u.player = coming; u.locked = true; }
+
+  const attacking = own ? own.team === u.team : !!coming || m.poss === u.team || (m.lastTouch?.team === u.team && !m.receiver);
+  u.next = attacking ? null : bestDefender(m, u, mates.filter((p) => p !== u.player));
   const inPlay = m.phase === 'play';
-  if (!attacking && inPlay) {
-    if (inp.pressed.l1 && u.next) { u.player = u.next; u.charge = null; }
-    if (inp.pressed.rs) { // right stick: switch towards a direction
-      const l = hyp(inp.rx, inp.rz) || 1;
-      let best = null, bs = 1e9;
-      for (const p of mates) {
-        if (p === u.player) continue;
-        const dx = p.x - u.player.x, dz = p.z - u.player.z, d = hyp(dx, dz) || 1, c = (dx * inp.rx + dz * inp.rz) / (d * l);
-        if (c > 0.5 && d * (2 - c) < bs) { bs = d * (2 - c); best = p; }
-      }
-      if (best) u.player = best;
-    }
-    // follow long balls and turnovers when the current man is out of the play
-    const n = u.next;
-    u.away = n && m.intercept(u.player).t > m.intercept(n).t + 1.6 ? (u.away || 0) + dt : 0;
-    if (u.away > 0.35) { u.player = n; u.away = 0; }
-  }
+  if (!attacking && inPlay) switching(m, u, inp, mates, dt);
 
   const p = u.player, mag = Math.min(1, hyp(inp.x, inp.z)), w = p.wish;
-  const free = p.state === 'run' || p.state === 'tackle';
-  const aim = () => (mag > 0.2 ? [inp.x, inp.z] : [Math.cos(p.dir), Math.sin(p.dir)]);
+  const aim = mag > 0.2 ? [inp.x, inp.z] : [Math.cos(p.dir), Math.sin(p.dir)];
 
-  // movement
-  if (mag > 0.12) Object.assign(w, { x: inp.x, z: inp.z, mag, sprint: inp.sprint, face: null });
-  else if (own === p || m.receiver !== p) w.mag = 0;
-  if (own === p && !inPlay && mag > 0.2) p.dir = Math.atan2(inp.z, inp.x);
-  if (own === p && p.hands && inPlay) {
-    p.held = (p.held || 0) + dt;
-    // the keeper stays in the box with the ball, and can't sit on it for ever
-    const nx = p.x + w.x * 0.3, nz = p.z + w.z * 0.3;
-    if (!m.inBox(nx, nz, p.team)) w.mag = 0;
-    if (p.held > 7) startKick(m, p, { type: 'clear', dx: m.teams[p.team].dir, dz: 0, power: 0.5 });
-  }
-  if (m.phase === 'restart' && own === p && m.phaseT > 12) startKick(m, p, { type: m.restart.type === 'penalty' ? 'shot' : 'pass', dx: Math.cos(p.dir), dz: Math.sin(p.dir), power: 0.4 });
-  if (!own && m.receiver === p && !m.flagged.has(p)) { // help the receiver meet the pass
-    const n = m.intercept(p), dx = n.x - p.x, dz = n.z - p.z, d = hyp(dx, dz);
-    const against = mag > 0.5 && d > 0.5 && (dx * inp.x + dz * inp.z) / (d * mag) < -0.6;
-    if (!against && d > 0.15) {
-      const k = mag > 0.2 ? 0.3 : 0;
-      Object.assign(w, { x: (dx / d) * (1 - k) + inp.x * k, z: (dz / d) * (1 - k) + inp.z * k, mag: clamp(d / 1.5, 0.3, 1), sprint: n.t > 0.4 && d > 3, face: null });
-    }
-  }
-  p.shield = own === p && inp.jockey;
-  if (p.shield) { w.sprint = false; w.mag = Math.min(w.mag, 0.6); }
+  if (u.locked) meet(m, p);
+  else if (mag > 0.12) Object.assign(w, { x: inp.x, z: inp.z, mag, sprint: inp.sprint, face: null });
+  else if (own || !loose(m, p)) w.mag = 0;
 
-  if (!attacking && inPlay) {
-    u.charge = null;
-    const b = m.ball;
-    if (inp.jockey) w.face = Math.atan2(b.z - p.z, b.x - p.x);
-    if (inp.held.pass && own) { const s = w.sprint; press(m, p, m.teams[u.team], dt, 0); w.sprint = w.sprint || s; if (mag > 0.3) { w.x += inp.x; w.z += inp.z; } }
-    if (inp.pressed.shoot) m.tackle(p, false);
-    if (inp.pressed.lob && free) m.tackle(p, true);
-    u.support = inp.r1; u.rush = !!inp.held.through;
-    return;
-  }
+  if (own === p) {
+    if (!inPlay && mag > 0.2) p.dir = Math.atan2(inp.z, inp.x);
+    if (p.hands && inPlay) keeperHolds(m, p, w, dt);
+    if (!inPlay && m.phaseT > 14) startKick(m, p, { type: m.restart.type === 'penalty' ? 'shot' : 'pass', dx: Math.cos(p.dir), dz: Math.sin(p.dir), power: 0.4, hold: 0.3, human: true });
+    p.shield = inp.jockey && inPlay && !p.hands; p.close = inp.r1 && inPlay && !p.shield && u.charge?.a !== 'shoot';
+    if (p.shield) { w.sprint = false; w.mag = Math.min(w.mag, 0.8); }
+    if (p.close) w.sprint = false;
+    if (inp.pressed.rs || inp.pressed.skill) u.flick = { a: inp.pressed.rs ? Math.atan2(inp.rz, inp.rx) : Math.atan2(aim[1], aim[0]), t: 0.22 };
+    if (u.flick && ((u.flick.t -= dt) < 0 || m.doSkill(p, u.flick.a))) u.flick = null;
+  } else u.flick = null;
+
+  if (!attacking && inPlay) return defend(m, u, p, inp, mag, dt);
 
   // on the ball, or waiting for it: press to charge, let go to kick
   if (inp.pressed.l1 && own === p && inPlay) sendRunner(m, p);
   for (const a of ACTIONS) if (inp.pressed[a]) u.charge = { a, t: 0 };
-  if (!u.charge) return;
   const c = u.charge;
+  if (own === p && (!c || c.a !== 'shoot')) u.target = pickTarget(m, p, aim[0], aim[1], c ? c.a : 'pass', c ? c.t : 0.15);
+  if (!c) return;
   c.t += dt;
-  if (!inp.released[c.a] && inp.held[c.a] && c.t < FULL) return;
+  const full = fillTime(c.a);
+  if (!inp.released[c.a] && inp.held[c.a] && c.t < full) return;
   u.charge = null;
-  const [dx, dz] = aim(), power = clamp(c.t / FULL, 0.02, 1);
   let type = c.a === 'shoot' ? (inp.r1 ? 'finesse' : inp.l1 ? 'chip' : 'shot') : c.a;
-  // with the ball stuck to a wing, a shot aimed away from goal is a clearance
-  if (type === 'shot' && dx * m.teams[u.team].dir < -0.7) type = 'clear';
-  const act = { type, dx, dz, power };
-  if (own === p) startKick(m, p, act);
-  else if (!own) p.queued = { ...act, t: 1.1 };
+  if (type === 'shot' && aim[0] * m.teams[u.team].dir < -0.7) type = 'clear'; // struck away from goal: get rid
+  const act = { type, dx: aim[0], dz: aim[1], power: clamp(c.t / full, 0.02, 1), hold: c.t, human: true };
+  if (own === p) startKick(m, p, { ...act, target: c.a === 'shoot' ? null : u.target });
+  else if (!own) p.queued = { ...act, t: 1.4 }; // first time, as soon as it arrives
+}
+
+/** Take the receiver to the ball and time the swing of a first-time kick. */
+function meet(m, p) {
+  const n = m.meetPoint(p), dx = n.x - p.x, dz = n.z - p.z, d = hyp(dx, dz), b = m.ball;
+  const late = n.t < d / 5.5 + 0.25;
+  Object.assign(p.wish, { x: dx, z: dz, mag: d < 0.12 ? 0 : clamp(d / 1.2, 0.3, 1), sprint: late && d > 1.5, face: null });
+  if (p.queued && !p.kick && hyp(b.x - p.x, b.z - p.z) < 1.1 + hyp(b.vx - p.vx, b.vz - p.vz) * 0.13) {
+    const shot = /shot|finesse|chip/.test(p.queued.type); p.kick = { type: shot ? 'shot' : 'pass', t: 0, contact: 0.13, foot: 'R' };
+  }
+}
+
+/** With the stick at rest the nearest man still drifts on to a loose ball by himself. */
+function loose(m, p) {
+  if (m.owner || m.phase !== 'play' || m.flagged.has(p)) return false;
+  const n = m.intercept(p); return n.t < 1.2 && hyp(n.x - p.x, n.z - p.z) < 6;
+}
+
+function keeperHolds(m, p, w, dt) {
+  p.held = (p.held || 0) + dt;
+  if (!m.inBox(p.x + w.x * 0.3, p.z + w.z * 0.3, p.team)) w.mag = 0;
+  if (p.held > 7) startKick(m, p, { type: 'clear', dx: m.teams[p.team].dir, dz: 0, power: 0.5 });
+}
+
+function switching(m, u, inp, mates, dt) {
+  if (inp.pressed.l1 && u.next) { u.player = u.next; u.charge = null; }
+  if (inp.pressed.rs) { // right stick: switch towards a direction
+    const l = hyp(inp.rx, inp.rz) || 1; let best = null, bs = 1e9;
+    for (const p of mates) {
+      if (p === u.player) continue;
+      const dx = p.x - u.player.x, dz = p.z - u.player.z, d = hyp(dx, dz) || 1, c = (dx * inp.rx + dz * inp.rz) / (d * l);
+      if (c > 0.5 && d * (2 - c) < bs) { bs = d * (2 - c); best = p; }
+    }
+    if (best) u.player = best;
+  }
+  // follow long balls and turnovers when the current man is out of the play
+  const n = u.next;
+  u.away = n && m.intercept(u.player).t > m.intercept(n).t + 1.4 ? (u.away || 0) + dt : 0;
+  if (u.away > 0.3) { u.player = n; u.away = 0; }
+}
+
+function defend(m, u, p, inp, mag, dt) {
+  u.charge = null;
+  const b = m.ball, w = p.wish;
+  p.jockey = inp.jockey;
+  if (inp.jockey) w.face = Math.atan2(b.z - p.z, b.x - p.x);
+  if (m.owner && !inp.jockey && !inp.held.pass && mag > 0.3) closeDown(m, p, inp, mag);
+  if (inp.held.pass && m.owner) { const s = w.sprint; press(m, p, m.teams[u.team], dt, 0); w.sprint = w.sprint || s; if (mag > 0.3) { w.x += inp.x; w.z += inp.z; } }
+  if (inp.pressed.shoot) m.tackle(p, false);
+  if (inp.pressed.lob && (p.state === 'run' || p.state === 'tackle')) m.tackle(p, true);
+  u.support = inp.r1; u.rush = !!inp.held.through;
+}
+
+/**
+ * Chasing the man on the ball is mostly about not overrunning him. If you are already heading his way, bend the
+ * run so it ends goal side of the ball and ease off to his pace on arrival. Point elsewhere and it lets go.
+ */
+function closeDown(m, p, inp, mag) {
+  const o = m.owner, b = m.ball, w = p.wish, dir = m.teams[p.team].dir, dx = b.x - p.x, dz = b.z - p.z, d = hyp(dx, dz) || 0.01;
+  const l = hyp(inp.x, inp.z), toward = (inp.x * dx + inp.z * dz) / (l * d), k = TUNE.defAssist * clamp((9 - d) / 5, 0, 1) * clamp((toward + (d < 2.5 ? 0.9 : -0.3)) / 0.6, 0, 1);
+  if (k <= 0) return;
+  const gx = -dir * HALF_L - b.x, gd = hyp(gx, b.z) || 1, lead = clamp(d * 0.1, 0, 0.6), gap = d > 3 ? 1.4 : 0.7;
+  const tx = b.x + o.vx * lead + (gx / gd) * gap - p.x, tz = b.z + o.vz * lead - (b.z / gd) * gap - p.z, t = hyp(tx, tz) || 0.01;
+  // on arrival, run with him rather than through him
+  const near = clamp(1 - t / 1.6, 0, 1), ox = o.vx / 8.5, oz = o.vz / 8.5;
+  const ax = (tx / t) * (1 - near) + (ox + tx * 0.8) * near, az = (tz / t) * (1 - near) + (oz + tz * 0.8) * near;
+  const x = (inp.x / l) * mag * (1 - k) + ax * k, z = (inp.z / l) * mag * (1 - k) + az * k;
+  w.x = x; w.z = z; w.mag = Math.min(1, hyp(x, z)); if (near > 0.3) w.sprint = hyp(o.vx, o.vz) > 5.5;
 }
 
 function sendRunner(m, p) {
@@ -103,13 +144,12 @@ function sendRunner(m, p) {
 }
 
 function bestDefender(m, u, mates) {
-  const b = m.ball, gx = -m.teams[u.team].dir * HALF_L;
-  let best = null, bs = 1e9;
+  const b = m.ball, gx = -m.teams[u.team].dir * HALF_L; let best = null, bs = 1e9;
   for (const p of mates) {
-    const n = m.intercept(p);
-    const goalSide = hyp(p.x - gx, p.z) < hyp(b.x - gx, b.z) + 1;
-    const s = n.t + (goalSide ? 0 : 0.7) + (p.state === 'down' ? 1 : 0);
+    const n = m.intercept(p), goalSide = hyp(p.x - gx, p.z) < hyp(b.x - gx, b.z) + 1;
+    const s = n.t + (goalSide ? 0 : 0.7) + (p.state === 'down' || p.state === 'stumble' ? 1 : 0);
     if (s < bs) { bs = s; best = p; }
   }
   return best;
 }
+

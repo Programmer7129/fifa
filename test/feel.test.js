@@ -1,0 +1,126 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Match } from '../src/sim/match.js';
+import { emptyInput } from '../src/sim/user.js';
+import { makeRng } from '../src/sim/constants.js';
+
+const ang = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+const drill = (seed, opponents = 0) => { const m = new Match({ humans: [0], practice: { opponents }, seed }); for (let i = 0; i < 20; i++) m.step([emptyInput()]); return m; };
+/** Hold a button for n ticks with the stick at (x,z), then let go. */
+function press(m, btn, n, x, z, extra = {}) {
+  for (let i = 0; i <= n; i++) {
+    const inp = Object.assign(emptyInput(), { x, z }, extra); inp.held[btn] = i < n; if (i === 0) inp.pressed[btn] = true; if (i === n) inp.released[btn] = true;
+    m.step([inp]);
+  }
+}
+const idle = (m, x = 0, z = 0) => m.step([Object.assign(emptyInput(), { x, z })]);
+/** A spread of team-mates around the user; returns the one the stick will point at. */
+function scatter(m, r) {
+  const me = m.users[0].player; me.x = m.ball.x = 0; me.z = m.ball.z = 0; m.ball.x = 0.4;
+  const others = m.active(0).filter((p) => p !== me && p.role !== 'GK');
+  others.forEach((p, i) => { const a = (i / others.length) * 6.283 + (r() - 0.5) * 0.3, d = 9 + r() * 19; p.x = Math.cos(a) * d; p.z = Math.sin(a) * d; p.vx = p.vz = 0; });
+  return others[Math.floor(r() * others.length)];
+}
+
+for (const [btn, name] of [['pass', 'X'], ['lob', 'Square']]) test(`${name} finds the team-mate the stick points at, however long it is held`, () => {
+  const r = makeRng(5); let right = 0, got = 0; const N = 80, times = [];
+  for (let k = 0; k < N; k++) {
+    const m = drill(k + 1), want = scatter(m, r), me = m.users[0].player, a = Math.atan2(want.z - me.z, want.x - me.x) + (r() - 0.5) * 0.14;
+    press(m, btn, 6 + Math.floor(r() * 18), Math.cos(a), Math.sin(a));
+    let n = 0; while (!m.receiver && n++ < 40) idle(m);
+    const to = m.receiver; if (to && ang(Math.atan2(to.z - me.z, to.x - me.x), a) < 0.2) right++;
+    n = 0; while (!m.owner && m.phase === 'play' && n++ < 300) idle(m);
+    if (m.owner === to) { got++; times.push(n / 60); }
+  }
+  console.log(`${name}: right man ${right}/${N}, under control ${got}/${N}, ${(times.reduce((a, b) => a + b, 0) / times.length).toFixed(2)} s on average`);
+  assert.ok(right >= N * 0.95 && got >= N * 0.97);
+});
+
+test('only a very light tap at a distant man falls short, and he comes to fetch it', () => {
+  const run = (ticks) => {
+    const m = drill(3), me = m.users[0].player, q = m.players[7]; for (const p of m.active(0)) if (p !== me && p !== q) { p.x = -30; p.z = -20 + p.k * 4; }
+    me.x = 0; me.z = 0; m.ball.x = 0.4; m.ball.z = 0; q.x = 34; q.z = 0; q.vx = q.vz = 0;
+    press(m, 'pass', ticks, 1, 0); let n = 0; while (!m.receiver && n++ < 40) idle(m); const x0 = q.x; n = 0; while (!m.owner && n++ < 400) idle(m);
+    assert.equal(m.owner, q); return x0 - q.x;
+  };
+  const tap = run(1), normal = run(9);
+  console.log(`receiver came ${tap.toFixed(1)} m for a tap, ${normal.toFixed(1)} m for a normal press`);
+  assert.ok(tap > 7 && normal < 6);
+});
+
+test('while a pass is coming the receiver is locked: the stick cannot move him', () => {
+  for (const btn of ['pass', 'lob', 'through']) {
+    const path = (x, z) => { const m = drill(8), me = m.users[0].player, q = m.players[10]; q.x = 18; q.z = 9; q.vx = q.vz = 0; press(m, btn, 9, 0.89, 0.45); let n = 0; while (!m.receiver && n++ < 40) idle(m, 0.89, 0.45); const who = m.receiver, out = []; assert.notEqual(who, me);
+      while (!m.owner && n++ < 400) { idle(m, x, z); assert.equal(m.users[0].player, who); out.push([who.x, who.z]); } assert.equal(m.owner, who); return out; };
+    const a = path(0, 0), b = path(-1, 0), c = path(0, -1);
+    assert.deepEqual(a, b); assert.deepEqual(a, c);
+  }
+});
+
+test('control comes straight back once the ball is at his feet', () => {
+  const m = drill(8); press(m, 'pass', 9, 0.89, 0.45); let n = 0; while (!m.receiver && n++ < 40) idle(m); while (!m.owner && n++ < 400) idle(m, 0, -1);
+  const p = m.owner; for (let i = 0; i < 40; i++) idle(m, 0, -1);
+  assert.equal(m.owner, p); assert.ok(p.vz < -4, `only ${p.vz.toFixed(1)} m/s the way the stick points after 0.67 s`);
+});
+
+test('shots get steadily harder and higher the longer Circle is held', () => {
+  const out = [3, 10, 18, 27, 46].map((n) => { let v = 0, h = 0; for (let s = 1; s <= 8; s++) { const m = drill(s); m.players.forEach((p) => { if (p.team) p.off = true; }); const me = m.users[0].player; me.x = 32; me.z = 0; m.ball.x = 32.4; m.ball.z = 0; press(m, 'shoot', n, 1, 0.12); let k = 0; while (!m.shot && k++ < 60) idle(m, 1, 0.12); v += Math.hypot(m.ball.vx, m.ball.vy, m.ball.vz) / 8; while (m.ball.x < 50 && k++ < 300) idle(m); h += m.ball.y / 8; } return [v, h]; });
+  console.log('shot speed (m/s) and height near goal by hold:', out.map(([v, h]) => `${v.toFixed(0)}/${h.toFixed(1)}`).join('  '));
+  for (let i = 1; i < 5; i++) assert.ok(out[i][0] > out[i - 1][0] + 0.5);
+  assert.ok(out[4][0] > out[0][0] * 1.6 && out[4][1] > 1.9 && out[0][1] < 0.8);
+});
+
+test('dribbling: the ball stays with the runner through sharp turns, in separate touches', () => {
+  for (const [name, extra, lo, hi] of [['close', { r1: true }, 0.2, 0.9], ['jog', {}, 0.3, 1.2], ['sprint', { sprint: true }, 0.4, 2.2]]) {
+    let far = 0, near = 9, touches = 0, kept = 0, sum = 0, n = 0, speed = 0; const r = makeRng(9);
+    for (let s = 1; s <= 12; s++) {
+      const m = drill(s); m.players.forEach((p) => { if (p !== m.owner && p.role !== 'GK') p.x = -45; }); const me = m.owner; let a = 0;
+      for (let i = 0; i < 360; i++) {
+        if (i % 45 === 0) a = i % 90 ? a + (r() < 0.5 ? 1 : -1) * (0.8 + r() * 2.3) : Math.atan2(-me.z, -me.x) + (r() - 0.5);
+        m.step([Object.assign(emptyInput(), { x: Math.cos(a), z: Math.sin(a) }, extra)]);
+        for (const e of m.drain()) if (e.type === 'touch') touches++;
+        const d = Math.hypot(m.ball.x - me.x, m.ball.z - me.z); far = Math.max(far, d); near = Math.min(near, d); sum += d; speed += Math.hypot(me.vx, me.vz); n++;
+      }
+      if (m.owner === me) kept++;
+    }
+    console.log(`${name}: kept ${kept}/12, ball ${(sum / n).toFixed(2)} m away on average, ${far.toFixed(2)} at most, ${(touches / (n / 60)).toFixed(1)} touches/s, ${(speed / n).toFixed(1)} m/s`);
+    assert.equal(kept, 12); assert.ok(sum / n > lo && far < hi + 0.8 && sum / n < hi);
+  }
+});
+
+test('a turn is quick: from a run to the opposite direction in under half a second', () => {
+  const m = drill(2); const me = m.owner; for (let i = 0; i < 60; i++) idle(m, 1, 0); const v = me.vx; let n = 0; while (me.vx > -v * 0.6 && n++ < 100) idle(m, -1, 0);
+  console.log(`run ${v.toFixed(1)} m/s, reversed in ${(n / 60).toFixed(2)} s`); assert.ok(v > 5.5 && n < 32);
+});
+
+test('a skill move past a defender diving in usually beats him', () => {
+  let beat = 0, kept = 0; const N = 40;
+  for (let s = 1; s <= N; s++) {
+    const m = drill(s, 1), me = m.owner, d = m.active(1).find((p) => p.role !== 'GK'); me.x = 0; me.z = 0; m.ball.x = 0.5; d.x = 6; d.z = 0;
+    let n = 0; while (Math.hypot(d.x - me.x, d.z - me.z) > 2.4 && n++ < 90) idle(m, 1, 0);
+    const i = Object.assign(emptyInput(), { x: 0.7, z: 0.7, rz: 1 }); i.pressed.rs = true; m.step([i]); let b = false;
+    for (n = 0; n < 50; n++) { m.step([Object.assign(emptyInput(), { x: 0.8, z: 0.6, sprint: true })]); b ||= m.drain().some((e) => e.type === 'beaten'); }
+    if (b) beat++; if (m.owner === me) kept++;
+  }
+  console.log(`defender wrong-footed ${beat}/${N}, ball kept ${kept}/${N}`); assert.ok(kept >= N * 0.6);
+});
+
+test('the ball leaves the foot soon after the button is released, even at a sprint', () => {
+  for (const [name, extra] of [['standing', null], ['jog', {}], ['sprint', { sprint: true }]]) for (const [btn, hold, limit] of [['pass', 6, 0.35], ['shoot', 20, 0.45]]) {
+    const t = [];
+    for (let s = 1; s <= 30; s++) {
+      const m = drill(s); m.players.forEach((p) => { if (p.team) p.off = true; }); for (let i = 0; i < 60 + s * 3; i++) m.step([Object.assign(emptyInput(), extra ? { x: 1 } : {}, extra)]);
+      const id = m.kickId; press(m, btn, hold, 1, 0, extra || {}); let n = 0; while (m.kickId === id && n++ < 90) m.step([Object.assign(emptyInput(), extra ? { x: 1 } : {}, extra)]); t.push(n / 60);
+    }
+    t.sort((a, b) => a - b); const med = t[15], worst = t[29];
+    console.log(`${name} ${btn}: ${med.toFixed(2)} s typical, ${worst.toFixed(2)} s worst`);
+    assert.ok(worst <= limit, `${name} ${btn} took ${worst.toFixed(2)} s`);
+  }
+});
+
+test('Triangle rolls the ball in front of the runner, further for a longer hold, and he gets it', () => {
+  const run = (ticks) => { let lead = 0, got = 0; for (let s = 1; s <= 20; s++) { const m = drill(s), me = m.users[0].player, q = m.players[10]; for (const p of m.active(0)) if (p !== me && p !== q) { p.x = -30; } m.players.forEach((p) => { if (p.team) p.off = true; }); me.x = 0; me.z = 0; m.ball.x = 0.4; m.ball.z = 0; q.x = 14; q.z = 6; q.vx = q.vz = 0;
+    press(m, 'through', ticks, 0.92, 0.39); let n = 0; while (!m.receiver && n++ < 40) idle(m); assert.equal(m.receiver, q); const x0 = q.x; n = 0; while (!m.owner && m.phase === 'play' && n++ < 400) idle(m); if (m.owner === q) got++; lead += (q.x - x0) / 20; } return [lead, got]; };
+  const [a, g1] = run(4), [b, g2] = run(28); console.log(`through ball: runner gained ${a.toFixed(1)} m on a tap, ${b.toFixed(1)} m on a long hold`);
+  assert.ok(a > 3 && b > a + 3 && g1 + g2 >= 39);
+});

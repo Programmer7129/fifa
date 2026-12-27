@@ -1,12 +1,12 @@
 import { emptyInput } from './sim/user.js';
 
 // "Standard" gamepad layout: 0 X, 1 Circle, 2 Square, 3 Triangle, 4 L1, 5 R1, 6 L2, 7 R2, 8 Create, 9 Options, 12-15 d-pad, 17 touchpad
-const PAD = { pass: 0, shoot: 1, lob: 2, through: 3, l1: 4, r1: 5, jockey: 6, sprint: 7, camera: 8, pause: 9, up: 12, down: 13, left: 14, right: 15 };
+const PAD = { pass: 0, shoot: 1, lob: 2, through: 3, l1: 4, r1: 5, jockey: 6, sprint: 7, camera: 8, pause: 9, up: 12, down: 13, left: 14, right: 15, reset: 17 };
 const KEYS = {
   KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right',
-  KeyJ: 'pass', KeyK: 'shoot', KeyH: 'lob', KeyU: 'through', Space: 'l1', KeyL: 'r1', KeyO: 'jockey', ShiftLeft: 'sprint', ShiftRight: 'sprint', KeyC: 'camera', Escape: 'pause', KeyP: 'pause', Enter: 'ok',
+  KeyJ: 'pass', KeyK: 'shoot', KeyH: 'lob', KeyU: 'through', Space: 'l1', KeyL: 'r1', KeyO: 'jockey', KeyI: 'skill', KeyR: 'reset', ShiftLeft: 'sprint', ShiftRight: 'sprint', KeyC: 'camera', Escape: 'pause', KeyP: 'pause', Enter: 'ok',
 };
-const NAMES = [...new Set([...Object.keys(PAD), 'ok', 'rs'])];
+const NAMES = [...new Set([...Object.keys(PAD), 'ok', 'rs', 'skill'])];
 const DEAD = 0.16;
 
 export class Input {
