@@ -182,8 +182,8 @@ export class Match {
       if (!first) first = n;
       let slack = 9;
       for (const o of foes) slack = Math.min(slack, (hyp(o.x - n.x, o.z - n.z) - 0.6) / 7.5 - n.t);
-      if (slack < 0) { if (best) break; continue; } // someone else gets there from here on
-      const s = lead ? hyp(n.x - lead.x, n.z - lead.z) - Math.min(slack, 0.6) * 2 : d + n.t * 2.2 - Math.min(slack, 0.6) * 2;
+      if (slack < (lead ? -0.7 : 0)) { if (best) break; continue; } // someone else gets there from here on; for a ball into space he backs himself
+      const s = lead ? hyp(n.x - lead.x, n.z - lead.z) : d + n.t * 2.2 - Math.min(slack, 0.6) * 2;
       if (s < bs) { bs = s; best = n; }
     }
     return best || first || this.intercept(p);
@@ -472,7 +472,7 @@ export class Match {
       if (this.receiver && q !== this.receiver && !foe && speed > 2) continue; // leave it, it's for him
       if (this.leadTo && q === this.receiver) { // it is rolling past him into space: let it run, then take it in his stride
         const L = this.leadTo, gx = L.x - b.x, gz = L.z - b.z, left = gx * b.vx + gz * b.vz > 0 ? hyp(gx, gz) : 0;
-        if (left > 1.2 && hyp(b.vx - q.vx, b.vz - q.vz) > 0.9) continue;
+        if (left > 1.2 && hyp(b.vx - q.vx, b.vz - q.vz) > 0.9 && this.nearestOpp(q, b.x + b.vx * 0.3, b.z + b.vz * 0.3).d > 1.7) continue; // unless somebody is about to cut it out
       }
       if (foe && speed > 9 && d < 0.34 && b.y < 1.85) return this.deflect(q, true); // hits him
       // a ball fizzed past an opponent is hard to reach; the man it was meant for gets every chance

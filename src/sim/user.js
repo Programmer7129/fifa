@@ -89,9 +89,9 @@ function firstToIt(m, u, mates) {
 /** Take the receiver to the ball and time the swing of a first-time kick. */
 function meet(m, p) {
   const n = m.meetPoint(p), dx = n.x - p.x, dz = n.z - p.z, d = hyp(dx, dz), b = m.ball, w = p.wish;
-  if (m.leadTo) { // sent into space: run flat out if he has to, or time it so that he takes it in his stride
+  if (m.leadTo) { // sent into space: he goes, flat out if he has to, otherwise timing it to take the ball in his stride
     const need = d / Math.max(0.12, n.t), top = 6.2 + p.pace * 3.2;
-    Object.assign(w, { x: dx, z: dz, mag: d < 0.15 ? 0 : need > 5.6 ? 1 : clamp(need / 5.8, 0.5, 1), sprint: need > 5.6 || (n.t > 0.8 && d > 0.6 * top * n.t), face: null });
+    Object.assign(w, { x: dx, z: dz, mag: d < 0.15 ? 0 : need > 5.2 ? 1 : clamp(need / 5.8, d > 3 ? 0.8 : 0.5, 1), sprint: need > 5.2 || (n.t > 0.8 && d > 0.6 * top * n.t), face: null });
   } else Object.assign(w, { x: dx, z: dz, mag: d < 0.12 ? 0 : clamp(d / 1.2, 0.3, 1), sprint: n.t < d / 5.5 + 0.25 && d > 1.5, face: null });
   if (p.queued && !p.kick && hyp(b.x - p.x, b.z - p.z) < 1.1 + hyp(b.vx - p.vx, b.vz - p.vz) * 0.13) {
     const shot = /shot|finesse|chip/.test(p.queued.type); p.kick = { type: shot ? 'shot' : 'pass', t: 0, contact: 0.13, foot: 'R' };

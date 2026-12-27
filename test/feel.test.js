@@ -179,3 +179,25 @@ test('Circle is a standing tackle and Square a slide: from the front they win it
 test('your man never tackles unless you press', () => {
   for (let s = 1; s <= 30; s++) assert.equal(challenge('shoot', 'front', s, false).acted, false);
 });
+
+test('in a real match, with defenders about, the man a through ball is for runs on to it', () => {
+  const speeds = []; let ours = 0, all = 0;
+  for (let s = 1; s <= 6; s++) {
+    const m = new Match({ humans: [0], seed: s * 7, difficulty: 'normal', halfSeconds: 120 }); let hold = 0, cool = 0, k = null;
+    for (let n = 0; m.phase !== 'full' && n < 30000; n++) {
+      if (m.phase === 'half') m.startSecondHalf();
+      const a = emptyInput(), o = m.owner, dir = m.teams[0].dir, id = m.kickId; cool--;
+      if (o && o === m.users[0].player && m.phase === 'play' && o.role !== 'GK') {
+        a.x = dir; a.z = -o.z / 60;
+        if (hold > 0) { hold--; a.held.through = hold > 0; if (!hold) a.released.through = true; } else if (cool <= 0 && o.x * dir > -25) { a.pressed.through = a.held.through = true; hold = 14; cool = 60; }
+      } else if (m.phase === 'restart') { a.x = dir; a.held.pass = n % 30 < 6; a.pressed.pass = n % 30 === 0; a.released.pass = n % 30 === 6; }
+      m.step([a]);
+      if (m.kickId !== id && m.leadTo && m.receiver?.team === 0) k = { t: m.time, q: m.receiver, L: { ...m.leadTo } };
+      if (k && !k.done && m.time - k.t > 0.48 && m.leadTo) { const dx = k.L.x - k.q.x, dz = k.L.z - k.q.z; speeds.push((k.q.vx * dx + k.q.vz * dz) / (Math.hypot(dx, dz) || 1)); k.done = true; }
+      if (k && (m.owner || m.phase !== 'play')) { all++; if (m.owner?.team === 0) ours++; k = null; }
+    }
+  }
+  speeds.sort((x, y) => x - y); const slow = speeds[Math.floor(speeds.length * 0.25)];
+  console.log(`through balls in a match: ${all}, ours ${Math.round((ours / all) * 100)}%, three in four runners doing at least ${slow.toFixed(1)} m/s half a second after the kick`);
+  assert.ok(all > 40 && slow > 6 && ours / all > 0.5);
+});
