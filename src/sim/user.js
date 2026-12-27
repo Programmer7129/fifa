@@ -1,22 +1,22 @@
 import { HALF_L, clamp, hyp } from './constants.js';
-import { startKick, pickTarget } from './kicks.js';
+import { startKick, pickTarget, pickThrough, aimLob } from './kicks.js';
 import { press } from './ai.js';
 import { TUNE } from './tune.js';
 
-export const makeUser = (team) => ({ team, player: null, charge: null, support: false, rush: false, next: null, target: null, locked: false, flick: null });
+export const makeUser = (team) => ({ team, player: null, charge: null, support: false, rush: false, next: null, target: null, locked: false, flick: null, spot: null, tk: null, att: false });
 
 export const emptyInput = () => ({ x: 0, z: 0, rx: 0, rz: 0, sprint: false, jockey: false, l1: false, r1: false, held: {}, pressed: {}, released: {} });
 
 const ACTIONS = ['pass', 'shoot', 'lob', 'through'];
-/** Seconds to fill the bar: shots use the tunable, passes fill quicker because power is mostly automatic. */
-export const fillTime = (a) => (a === 'shoot' ? TUNE.shotFill : 0.6);
+/** Seconds to fill the bar. */
+export const fillTime = (a) => (a === 'shoot' ? TUNE.shotFill : TUNE.passFill);
 
 export function driveUsers(m, inputs, dt) {
   m.users.forEach((u, i) => drive(m, u, inputs[i] || emptyInput(), dt));
 }
 
 function drive(m, u, inp, dt) {
-  u.support = false; u.rush = false; u.target = null; u.locked = false;
+  u.support = false; u.rush = false; u.target = null; u.locked = false; u.spot = null;
   if (m.phase !== 'play' && m.phase !== 'restart') { u.charge = null; return; }
   const own = m.owner, mates = m.active(u.team).filter((p) => p.role !== 'GK' || p === own);
   if (!u.player || u.player.off || (u.player.role === 'GK' && own !== u.player)) u.player = bestDefender(m, u, mates);
@@ -26,7 +26,9 @@ function drive(m, u, inp, dt) {
   const coming = !own && m.phase === 'play' && m.receiver?.team === u.team ? m.receiver : null;
   if (coming) { u.player = coming; u.locked = true; }
 
-  const attacking = own ? own.team === u.team : !!coming || m.poss === u.team || (m.lastTouch?.team === u.team && !m.receiver);
+  // With the ball, or first to a loose one, the buttons pass and shoot. Otherwise Circle tackles and Square slides.
+  const attacking = own ? own.team === u.team : !!coming || m.phase !== 'play' ? (own || coming || m.poss === u.team) : firstToIt(m, u, mates);
+  u.att = !!attacking;
   u.next = attacking ? null : bestDefender(m, u, mates.filter((p) => p !== u.player));
   const inPlay = m.phase === 'play';
   if (!attacking && inPlay) switching(m, u, inp, mates, dt);
@@ -34,6 +36,7 @@ function drive(m, u, inp, dt) {
   const p = u.player, mag = Math.min(1, hyp(inp.x, inp.z)), w = p.wish;
   const aim = mag > 0.2 ? [inp.x, inp.z] : [Math.cos(p.dir), Math.sin(p.dir)];
 
+  p.stick = { x: inp.x, z: inp.z, mag }; p.prep = !!u.charge && own === p; // his first touch goes where the stick says
   if (u.locked) meet(m, p);
   else if (mag > 0.12) Object.assign(w, { x: inp.x, z: inp.z, mag, sprint: inp.sprint, face: null });
   else if (own || !loose(m, p)) w.mag = 0;
@@ -55,7 +58,16 @@ function drive(m, u, inp, dt) {
   if (inp.pressed.l1 && own === p && inPlay) sendRunner(m, p);
   for (const a of ACTIONS) if (inp.pressed[a]) u.charge = { a, t: 0 };
   const c = u.charge;
-  if (own === p && (!c || c.a !== 'shoot')) u.target = pickTarget(m, p, aim[0], aim[1], c ? c.a : 'pass', c ? c.t : 0.15);
+  if (own === p && (!c || c.a !== 'shoot')) {
+    const P = c ? clamp((c.t + dt) / fillTime(c.a), 0, 1) : 0.25;
+    if (c?.a === 'through' && !p.hands && inPlay) {
+      const plan = pickThrough(m, p, aim[0], aim[1], P);
+      if (plan) { u.target = plan.q; u.spot = plan; plan.q.runT = Math.max(plan.q.runT, 0.5); plan.q.runTo = plan; } // he sees it coming and starts to go
+    } else {
+      u.target = pickTarget(m, p, aim[0], aim[1], c && c.a !== 'pass' ? 'lob' : 'pass', P);
+      if (c?.a === 'lob' && inPlay) u.spot = aimLob(m, p, aim[0], aim[1], P, u.target);
+    }
+  }
   if (!c) return;
   c.t += dt;
   const full = fillTime(c.a);
@@ -63,16 +75,24 @@ function drive(m, u, inp, dt) {
   u.charge = null;
   let type = c.a === 'shoot' ? (inp.r1 ? 'finesse' : inp.l1 ? 'chip' : 'shot') : c.a;
   if (type === 'shot' && aim[0] * m.teams[u.team].dir < -0.7) type = 'clear'; // struck away from goal: get rid
-  const act = { type, dx: aim[0], dz: aim[1], power: clamp(c.t / full, 0.02, 1), hold: c.t, human: true };
+  const act = { type, dx: aim[0], dz: aim[1], power: clamp(c.t / full, 0.02, 1), hold: c.t, human: true, lofted: c.a === 'through' && inp.l1 };
   if (own === p) startKick(m, p, { ...act, target: c.a === 'shoot' ? null : u.target });
   else if (!own) p.queued = { ...act, t: 1.4 }; // first time, as soon as it arrives
 }
 
+function firstToIt(m, u, mates) {
+  if (m.receiver) return m.receiver.team === u.team;
+  let us = 1e9, them = 1e9; for (const p of mates) us = Math.min(us, m.intercept(p).t); for (const p of m.active(1 - u.team)) them = Math.min(them, m.intercept(p).t);
+  return us <= them + (u.att ? 0.15 : -0.1); // a little stickiness, so it does not flicker
+}
+
 /** Take the receiver to the ball and time the swing of a first-time kick. */
 function meet(m, p) {
-  const n = m.meetPoint(p), dx = n.x - p.x, dz = n.z - p.z, d = hyp(dx, dz), b = m.ball;
-  const late = n.t < d / 5.5 + 0.25;
-  Object.assign(p.wish, { x: dx, z: dz, mag: d < 0.12 ? 0 : clamp(d / 1.2, 0.3, 1), sprint: late && d > 1.5, face: null });
+  const n = m.meetPoint(p), dx = n.x - p.x, dz = n.z - p.z, d = hyp(dx, dz), b = m.ball, w = p.wish;
+  if (m.leadTo) { // sent into space: run flat out if he has to, or time it so that he takes it in his stride
+    const need = d / Math.max(0.12, n.t), top = 6.2 + p.pace * 3.2;
+    Object.assign(w, { x: dx, z: dz, mag: d < 0.15 ? 0 : need > 5.6 ? 1 : clamp(need / 5.8, 0.5, 1), sprint: need > 5.6 || (n.t > 0.8 && d > 0.6 * top * n.t), face: null });
+  } else Object.assign(w, { x: dx, z: dz, mag: d < 0.12 ? 0 : clamp(d / 1.2, 0.3, 1), sprint: n.t < d / 5.5 + 0.25 && d > 1.5, face: null });
   if (p.queued && !p.kick && hyp(b.x - p.x, b.z - p.z) < 1.1 + hyp(b.vx - p.vx, b.vz - p.vz) * 0.13) {
     const shot = /shot|finesse|chip/.test(p.queued.type); p.kick = { type: shot ? 'shot' : 'pass', t: 0, contact: 0.13, foot: 'R' };
   }
@@ -114,8 +134,16 @@ function defend(m, u, p, inp, mag, dt) {
   if (inp.jockey) w.face = Math.atan2(b.z - p.z, b.x - p.x);
   if (m.owner && !inp.jockey && !inp.held.pass && mag > 0.3) closeDown(m, p, inp, mag);
   if (inp.held.pass && m.owner) { const s = w.sprint; press(m, p, m.teams[u.team], dt, 0); w.sprint = w.sprint || s; if (mag > 0.3) { w.x += inp.x; w.z += inp.z; } }
-  if (inp.pressed.shoot) m.tackle(p, false);
-  if (inp.pressed.lob && (p.state === 'run' || p.state === 'tackle')) m.tackle(p, true);
+  // Circle: a stab at the ball. Pressed a moment early it waits until he is in range; kept down, it goes in harder.
+  const far = hyp(b.x + b.vx * 0.17 - p.x, b.z + b.vz * 0.17 - p.z);
+  if (inp.pressed.shoot) u.tk = { t: 0, by: p };
+  if (u.tk) {
+    u.tk.t += dt; if (u.tk.by !== p) u.tk = null;
+    else if (u.tk.done) { if (inp.held.shoot && u.tk.t > 0.1) m.harder(p); if (!inp.held.shoot || u.tk.t > 0.3) u.tk = null; }
+    else if (far < 1.75 || (u.tk.t > 0.22 && far < 4)) u.tk = m.tackle(p, false) ? { t: u.tk.t, by: p, done: true } : u.tk.t > 0.4 ? null : u.tk;
+    else if (u.tk.t > 0.4) u.tk = null;
+  }
+  if (inp.pressed.lob && p.state === 'run') m.tackle(p, true);
   u.support = inp.r1; u.rush = !!inp.held.through;
 }
 
@@ -140,7 +168,7 @@ function sendRunner(m, p) {
   const dir = m.teams[p.team].dir;
   const c = m.active(p.team).filter((q) => q !== p && q.role !== 'GK' && q.runT <= 0)
     .sort((a, b) => hyp(a.x - p.x - dir * 8, a.z - p.z) - hyp(b.x - p.x - dir * 8, b.z - p.z))[0];
-  if (c) { c.runT = 2.6; c.runZ = c.z; m.emit('run', { p: c }); }
+  if (c) { c.runT = 2.6; c.runZ = c.z; c.runTo = null; m.emit('run', { p: c }); }
 }
 
 function bestDefender(m, u, mates) {

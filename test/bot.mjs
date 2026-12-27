@@ -2,7 +2,7 @@
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
 import { Match } from '../src/sim/match.js';
-import { laneBlock } from '../src/sim/kicks.js';
+import { laneBlock, pickThrough, headStart } from '../src/sim/kicks.js';
 import { emptyInput } from '../src/sim/user.js';
 // AUTO=ball or AUTO=defend hands that half of the job to the AI, to see which side of the bot is weak.
 // LAG=15 delays its inputs by that many ticks and makes its aim shaky, which is closer to a person.
@@ -35,7 +35,10 @@ else for (let s = workerData.w + 1; s <= N; s += W) {
             const D = Math.hypot(q.x - p.x, q.z - p.z); if (q === p || D < 5 || D > 32) continue;
             const s = Math.min(m.nearestOpp(q).d, 7) + (q.x - p.x) * dir * 0.2 - laneBlock(m, 0, p.x, p.z, q.x, q.z) * 5; if (s > bs) { bs = s; aim = [(q.x - p.x) / D, (q.z - p.z) / D]; }
           }
-          press('pass', 0.12);
+          // Triangle when somebody would win the race to it, otherwise Square or X, held longer for a man further away
+          const D = Math.hypot(...aim) && m.active(0).reduce((b, q) => { const d = Math.hypot(q.x - p.x, q.z - p.z), c = ((q.x - p.x) * aim[0] + (q.z - p.z) * aim[1]) / (d || 1); return q !== p && c > 0.98 ? Math.min(b, d) : b; }, 40);
+          const go = m.phase === 'play' && !p.hands && pickThrough(m, p, dir, -p.z / 60, 0.35);
+          if (go && p.x * dir > -15 && headStart(m, 0, go) > 0.25 && laneBlock(m, 0, p.x, p.z, go.x, go.z) < 0.5) { aim = [go.x - p.x, go.z - p.z]; const l = Math.hypot(...aim); aim = aim.map((v) => v / l); press('through', 0.25); } else press('pass', 0.08 + D * 0.008);
         }
       } else if (!own && m.phase === 'play') {
         const c = m.intercept(p), dx = c.x - p.x, dz = c.z - p.z, d = Math.hypot(dx, dz) || 1; i.x = dx / d; i.z = dz / d; i.sprint = d > 2;

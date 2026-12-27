@@ -82,7 +82,8 @@ export class Figure {
     if (p.phase === undefined) this.ph += (dt * speed) / strideLength(speed); else { const a = p.pphase ?? p.phase, d = p.phase - a; this.ph = a + (d - Math.round(d)) * alpha; }
 
     // ---- choose what the body is doing
-    const st = p.state ?? 'run', left = Math.max(0, (p.t || 0) + back), dur = p.dur || 0.5, u = clamp(1 - left / dur, 0, 1), from = p.downFrom ?? 'fall', mode = st === 'down' ? 'down-' + from : st;
+    const thru = (p.state ?? 'run') === 'run' && p.lunge > 0; // he has won it already, but the leg still has to finish its swing
+    const st = thru ? 'tackle' : p.state ?? 'run', left = thru ? p.lunge + back : Math.max(0, (p.t || 0) + back), dur = thru ? 0.5 : p.dur || 0.5, u = clamp(1 - left / dur, 0, 1), from = p.downFrom ?? 'fall', mode = st === 'down' ? 'down-' + from : st;
     const ease = (k, on, up, down) => clamp(k + (on ? dt / up : -dt / down), 0, 1);
     let grounded = true;
     if (mode === 'slide') { blend(pose, rig.clips.slide, (dur - left) / 0.34); grounded = false; }
@@ -164,7 +165,7 @@ export class Figure {
     const over = p.hands && m.phase === 'restart' && m.restart?.type === 'throwin'; this.over = over; this.handW = clamp(this.handW + (p.hands ? dt / 0.14 : -dt / 0.12), 0, 1);
     if (this.handW > 0) { if (p.hands) this.wasOver = over; if (this.wasOver) { blend(pose, C.throw_in, 0, this.handW, UPPER); blend(pose, C.throw_in, 0, this.handW * (1 - go), LEGS); } else blendLoop(pose, C.gk_hold, time * 0.8, this.handW, UPPER); }
 
-    if (st === 'tackle') { if (this.mode !== 'tackle' && m.ball) this.tackleL = (m.ball.z - p.z) * Math.cos(p.dir) < (m.ball.x - p.x) * Math.sin(p.dir); /* the foot nearer the ball */ blend(pose, this.clip('tackle', this.tackleL), u, ramp(0, 0.12, u) * (1 - ramp(0.82, 1, u))); }
+    if (st === 'tackle') { if (this.mode !== 'tackle' && m.ball) this.tackleL = (m.ball.z - p.z) * Math.cos(p.dir) < (m.ball.x - p.x) * Math.sin(p.dir); /* the foot nearer the ball */ blend(pose, this.clip('tackle', this.tackleL), u, ramp(0, 0.12, u) * (1 - (p.state === 'tackle' ? ramp(0.82, 1, u) : ramp(0.5, 0.85, u)))); }
     if (st === 'down') { const w = Math.sin(Math.PI * Math.min(1, u * 1.05)); blend(pose, C.fall, 0.05 + 0.22 * w, w * 0.75); } // clipped, a hand down, and up again
     if (st === 'stumble') { const w = ramp(0, 0.15, u) * (1 - ramp(0.75, 1, u)), q = this.clip('stumble', this.seed > 0.5); blend(pose, q, u, w, UPPER); blend(pose, q, u, w * (1 - 0.65 * ramp(2, 5, speed)), LEGS); }
     this.skills(p, dt, back); this.kicks(m, p, speed, dt, back);

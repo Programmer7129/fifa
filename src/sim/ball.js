@@ -4,8 +4,16 @@ import { TUNE } from './tune.js';
 const G = 9.81;
 const MAGNUS = 0.0058;   // lift per unit of spin (rad/s) and speed
 const MU_BOUNCE = 0.42;  // grip of the turf during a bounce
-const SLIDE = 3.6;       // m/s^2 lost while the ball skids
-const ROLL = 1.9;        // m/s^2 lost while it rolls
+const SKID = 6;          // m/s^2 of extra grip while the ball is spinning against its travel
+
+/**
+ * How hard grass slows a ball, m/s^2, by its speed. Fitted to 5,000 moments of real passes (tools/feel): a firm
+ * pass loses speed very quickly at first, then trickles. That is why it zips off the foot and still dies at the feet.
+ */
+export function grassDrag(v) {
+  const t = clamp((v - 5.5) / 5, 0, 1);
+  return (0.75 + 0.12 * v + 5.6 * t * t * (3 - 2 * t) + 0.26 * Math.max(0, v - 10)) * TUNE.grass;
+}
 
 /** Air drag. Below about 9 m/s the flow is laminar and drag doubles, which is what makes shots dip late. */
 const dragK = (v) => { const t = clamp((v - 9) / 8, 0, 1); return 0.021 - 0.0095 * t * t * (3 - 2 * t); };
@@ -20,8 +28,9 @@ export function stepBall(b, dt, frame = true) {
   const n = frame ? Math.max(1, Math.ceil((hyp(b.vx, b.vy, b.vz) * dt) / 0.1)) : 1, h = dt / n;
   for (let i = 0; i < n; i++) {
     const v = hyp(b.vx, b.vy, b.vz), k = dragK(v) * v, air = b.y > R + 0.015 || Math.abs(b.vy) > 0.35;
-    let ax = -k * b.vx, ay = -k * b.vy, az = -k * b.vz;
+    let ax = 0, ay = 0, az = 0; // on the ground, grassDrag already includes the air
     if (air) {
+      ax = -k * b.vx; ay = -k * b.vy; az = -k * b.vz;
       ax += MAGNUS * (b.wy * b.vz - b.wz * b.vy);
       ay += MAGNUS * (b.wz * b.vx - b.wx * b.vz) - G;
       az += MAGNUS * (b.wx * b.vy - b.wy * b.vx);
@@ -46,8 +55,11 @@ function grip(b, max) {
 }
 
 function ground(b, h) {
-  grip(b, SLIDE * h);
-  const g = hyp(b.vx, b.vz), d = ROLL * TUNE.grass * h;
+  // spin that fights the roll (backspin on a chip) checks the ball; otherwise it settles into a clean roll
+  const v = hyp(b.vx, b.vz), ux = b.vx + R * b.wz, uz = b.vz - R * b.wx, u = hyp(ux, uz);
+  if (u > v * 1.05 + 0.05 || (u > 0.3 && ux * b.vx + uz * b.vz < 0)) grip(b, SKID * h);
+  else { const k = Math.min(1, 14 * h); b.wz += (-b.vx / R - b.wz) * k; b.wx += (b.vz / R - b.wx) * k; }
+  const g = hyp(b.vx, b.vz), d = grassDrag(g) * h;
   b.wy *= 1 - 2.5 * h;
   if (g <= d) { b.vx = b.vz = b.wx = b.wz = 0; return; }
   const f = 1 - d / g; b.vx *= f; b.vz *= f; b.wx *= f; b.wz *= f;
@@ -105,14 +117,31 @@ function knock(b, nx, ny, nz, push) {
   b.wx *= 0.4; b.wy *= 0.4; b.wz *= 0.4; b.hitFrame = -vn;
 }
 
-/** Launch speed for a rolling ball (its spin carries part of the momentum, so drag bites 0.6 as hard) to cover d and still be moving at va, and the time it takes. */
+/** Launch speed for a ball along the ground to cover d and still be moving at va, and the time it takes. */
 export function rollSolve(d, va) {
-  const a = ROLL * TUNE.grass; let v = Math.max(va, 0.05), t = 0;
+  let v = Math.max(va, 0.05), t = 0;
   for (let s = 0; s < d; s += 0.5) {
-    const h = Math.min(0.5, d - s), w = Math.sqrt(v * v + 2 * h * (a + 0.6 * dragK(v) * v * v));
+    const h = Math.min(0.5, d - s), m = Math.sqrt(v * v + h * grassDrag(v)), w = Math.sqrt(v * v + 2 * h * grassDrag(m));
     t += (2 * h) / (v + w); v = w;
   }
   return { v0: v, t };
+}
+
+/** A dribbling touch jabs under the ball, so it skids and checks for a moment before it rolls. */
+export const NUDGE = { for: 0.25, drag: 6 };
+
+/** The other way round: how far a ball hit at v0 has gone, and how fast it still is, after t seconds. */
+export function rollAfter(v0, t, nudge = false) {
+  let v = v0, d = 0;
+  for (let s = 0; s < t - 1e-6; s += 0.05) { const h = Math.min(0.05, t - s), n = Math.max(0, v - (grassDrag(v) + (nudge && s < NUDGE.for ? NUDGE.drag : 0)) * h); d += (v + n) * 0.5 * h; v = n; }
+  return { d, v };
+}
+
+/** Speed to play the ball along the ground so that it has gone d after t seconds. */
+export function rollReach(d, t, nudge = false) {
+  let lo = 0, hi = 24;
+  for (let i = 0; i < 12; i++) { const v = (lo + hi) / 2; if (rollAfter(v, t, nudge).d < d) lo = v; else hi = v; }
+  return (lo + hi) / 2;
 }
 
 const sim = makeBall();

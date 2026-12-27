@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import { clamp, lerp, HALF_L } from '../sim/constants.js';
 import { pickKits } from '../sim/teams.js';
+import { TUNE } from '../sim/tune.js';
 import { Figure, KEEPER_KITS } from './figure.js';
 import { buildStadium } from './stadium.js';
 
 export const CAMERAS = [
-  { id: 'broadcast', label: 'Broadcast', fov: 27, h: 14.5, back: 33, track: 0.72 },
-  { id: 'close', label: 'Close', fov: 28, h: 9, back: 21, track: 0.92 },
-  { id: 'high', label: 'Wide', fov: 27, h: 21, back: 46, track: 0.42 },
+  { id: 'broadcast', label: 'Broadcast', fov: 27, h: 17, back: 39, track: 0.7 },
+  { id: 'close', label: 'Close', fov: 28, h: 10.5, back: 24.5, track: 0.9 },
+  { id: 'high', label: 'Wide', fov: 27, h: 24, back: 53, track: 0.42 },
 ];
 
 export class View {
@@ -54,13 +55,15 @@ export class View {
     const next = mk(new THREE.RingGeometry(0.5, 0.58, 32), '#ffffff', 0.5); next.rotation.x = -Math.PI / 2;
     const arrow = mk(new THREE.CircleGeometry(0.3, 3), '#ffe066', 0.9); arrow.rotation.x = -Math.PI / 2;
     const target = mk(new THREE.RingGeometry(0.62, 0.72, 40), '#ffffff', 0.85); target.rotation.x = -Math.PI / 2;
+    // where a lofted or through ball will come down, or roll to
+    const spot = mk(new THREE.RingGeometry(0.75, 0.92, 48), '#7fe3ff', 0.9); spot.rotation.x = -Math.PI / 2; spot.add(new THREE.Mesh(new THREE.CircleGeometry(0.16, 20), spot.material));
     // a short streak behind a ball that has been hit hard
     const N = this.trailN = 12, geo = new THREE.BufferGeometry(), idx = [];
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 6), 3)); geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(N * 8), 4));
     for (let i = 0; i < N - 1; i++) idx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
     geo.setIndex(idx); this.trail = Array.from({ length: N }, () => new THREE.Vector3());
     const streak = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false })); streak.frustumCulled = false; this.scene.add(streak);
-    return { ring, cone, next, arrow, target, streak };
+    return { ring, cone, next, arrow, target, spot, streak };
   }
 
   setMatch(m) {
@@ -119,12 +122,16 @@ export class View {
     k.next.visible = !!(on && u.next && u.next !== u.player);
     if (k.next.visible) k.next.position.set(u.next.x, 0.03, u.next.z);
 
+    const s = !on ? null : u.spot || (!m.owner && m.phase === 'play' && m.receiver?.team === u.team ? m.land : null); k.spot.visible = !!s;
+    if (s) { k.spot.position.set(s.x, 0.034, s.z); k.spot.scale.setScalar(u.spot ? 1 + Math.sin(time * 10) * 0.07 : 0.85); k.spot.material.opacity = u.spot ? 0.95 : 0.55; }
+
     // camera
     const c = CAMERAS[this.mode], snap = this.cut; this.cut = false;
     let lx = clamp(bx + clamp(b.vx, -14, 14) * 0.22, -HALF_L + 7, HALF_L - 7), lz = clamp(bz, -26, 26);
+    if (on && u.spot) { lx = clamp(lx + clamp((u.spot.x - lx) * 0.4, -11, 11), -HALF_L + 7, HALF_L - 7); lz += clamp((u.spot.z - lz) * 0.25, -5, 5); } // lean towards where it is going
     if (m.phase === 'goal' && m.phaseT > 1) { lx = m.scorer.x; lz = m.scorer.z; }
     let ex, ey, ez, fov = c.fov, rate = m.phase === 'goal' ? 2.2 : 3.4;
-    if (attract) { const t = time * 0.05; ex = Math.sin(t) * 46; ey = 17; ez = 52; lx = lx * 0.5; lz = lz * 0.4 - 4; fov = 34; rate = 1; } else if (m.phase === 'goal' && m.phaseT > 1) { ex = lx * 0.8; ey = 6; ez = lz + (lz > 5 ? -1 : 1) * 20; fov = 30; if (lz > 5) { ex = lx * 0.45; } } else { ex = lx * 0.9; ey = c.h; ez = lz * c.track + c.back; if (lz > 0 && c.track > 0.5) ez += lz * 0.15; if (m.phase === 'restart' && bz > 24) { ez += 14; ey += 3; lz += 6; } }
+    if (attract) { const t = time * 0.05; ex = Math.sin(t) * 46; ey = 17; ez = 52; lx = lx * 0.5; lz = lz * 0.4 - 4; fov = 34; rate = 1; } else if (m.phase === 'goal' && m.phaseT > 1) { ex = lx * 0.8; ey = 6; ez = lz + (lz > 5 ? -1 : 1) * 20; fov = 30; if (lz > 5) { ex = lx * 0.45; } } else { ex = lx * 0.9; ey = c.h * TUNE.camera; ez = lz * c.track + c.back * TUNE.camera; if (lz > 0 && c.track > 0.5) ez += lz * 0.15; if (m.phase === 'restart' && bz > 24) { ez += 14; ey += 3; lz += 6; } }
     const f = snap ? 1 : 1 - Math.exp(-dt * rate);
     this.look.lerp(this.v.set(lx, 0.8, lz * (attract ? 1 : c.track + 0.2) - (attract ? 0 : 2)), f); this.eye.lerp(this.v.set(ex, ey, ez), f);
     if (Math.abs(this.camera.fov - fov) > 0.01) { this.camera.fov = snap ? fov : lerp(this.camera.fov, fov, f); this.camera.updateProjectionMatrix(); }

@@ -18,10 +18,10 @@ npm run dev
 | PS5 | Keyboard | With the ball | Without it |
 | --- | --- | --- | --- |
 | Left stick | WASD / arrows | Move and aim | Move |
-| ✕ | J | Pass to the team-mate you point at | Contain |
-| □ | H | Lofted pass or cross to the team-mate you point at | Slide tackle |
-| △ | U | Through ball (hold for further in front) | Bring keeper out |
-| ○ | K | Shoot: the longer you hold, the harder and higher | Standing tackle |
+| ✕ | J | Pass to the team-mate you point at. Hold longer: firmer | Contain: stay in front of him, no tackle |
+| □ | H | Lofted pass or cross. Hold longer: further | Slide tackle |
+| △ | U | Through ball into space. Hold longer: deeper. L1 + △ goes over the top | Bring keeper out |
+| ○ | K | Shoot: the longer you hold, the harder and higher | Standing tackle. Keep holding: harder, but riskier |
 | R2 | Shift | Sprint | Sprint |
 | R1 | L | Close control. R1 + ○ is a finesse shot | Second man presses |
 | L2 | O | Shield | Jockey |
@@ -29,7 +29,13 @@ npm run dev
 | Right stick | I (uses the move keys) | Flick forward: knock it past. Sideways: cut. Back: drag back | Switch by direction |
 | Create / Options | C / Esc | Camera / pause | Camera / pause |
 
-**Passing.** Point and press: the power is worked out so the ball reaches him. A white ring marks who it will go to. Only a very light tap to someone far away falls short, and he comes to fetch it. While a pass is on its way the receiver is locked on to the ball (his ring turns white) and you get him back the moment it is under control. Press ✕, □ or ○ before it arrives to play it first time.
+**Passing.** The stick picks the man (white ring) and the hold decides how it is played. ✕: a dab rolls to him and he comes to meet it, a normal press arrives at a comfortable pace, a full bar is fizzed at him, which is quicker but harder to control. □: a short hold is floated and drops in front of him, a long one is driven beyond him; with two men in the same direction it goes for the one that suits the power. The blue ring shows where it will land. While a pass is on its way the receiver is locked on to the ball and you get him back the moment it is under control. Press ✕, □ or ○ before it arrives to play it first time.
+
+**Through balls.** △ plays into space, not to a man. The runner starts to go as soon as you press, holds the offside line until the ball is struck, then sprints on to it. The ball is weighted to reach him at about his own running pace; hold longer to send him deeper.
+
+**Dribbling.** The ball is a separate object that only moves when a foot touches it. Sprinting pushes it further ahead, so it is quicker but easier to nick; R1 keeps it close.
+
+**Defending.** ○ steps in and stabs at the ball, □ slides. What happens depends on what you hit: ball first wins it, man first is a foul, nothing leaves you off balance. Best moment: just after he pushes the ball ahead of him. From behind is a gamble. Your man never tackles unless you press.
 
 **Shooting.** Around half to three quarters of the bar is the sweet spot. Into the red, it starts to sail over.
 
@@ -45,6 +51,6 @@ npm run dev
 - `tools/` builds that model and has a viewer for it. See `src/assets/CREDITS.md` for where the motion comes from.
 - `src/input.js`, `src/audio.js`, `src/ui.js`, `src/main.js` handle the controller, synthesised sound, menus and the game loop.
 
-`npm test` runs the checks. `node test/balance.mjs` prints AI v AI averages and `node test/bot.mjs easy|normal|hard|elite` plays a simple bot through the human controls; use both when tuning. `node test/shots.mjs` prints how often shots go in by distance and hold. `npm run build` refreshes `play/index.html`.
+`npm test` runs the checks. `node test/balance.mjs` prints AI v AI averages and `node test/bot.mjs easy|normal|hard|elite` plays a simple bot through the human controls; use both when tuning. `node test/feel-report.mjs` measures dribbling, passing and turnovers in the game and prints them next to the same measurements from real matches (`tools/feel/real.json`: tracking data by Bassek, Rein, Weber and Memmert, [CC BY 4.0](https://doi.org/10.6084/m9.figshare.28196177)). `node test/shots.mjs` prints how often shots go in by distance and hold. `npm run build` refreshes `play/index.html`.
 
 Uses [three.js](https://threejs.org) (MIT) and the [Archivo](https://github.com/Omnibus-Type/Archivo) typeface (SIL OFL 1.1).

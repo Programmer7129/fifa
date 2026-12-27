@@ -93,7 +93,7 @@ export class UI {
   }
   controls(from) {
     this.screen = 'controls'; this.from = from; this.sel = 0; const g = (k) => this.glyph(k), back = () => (from === 'title' ? this.title() : this.pause());
-    const rows = [['move', 'Move and aim', 'Move'], ['pass', 'Pass to the player you point at', 'Contain'], ['shoot', 'Shoot (hold longer: harder, higher)', 'Standing tackle'], ['lob', 'Lofted pass or cross', 'Slide tackle'], ['through', 'Through ball', 'Bring keeper out'], ['r2', 'Sprint', 'Sprint'], ['l2', 'Shield the ball', 'Jockey'], ['l1', 'Send a runner', 'Switch player'], ['r1', 'Close control (with shoot: finesse)', 'Second man presses'], ['skill', 'Flick forward: knock past. Sideways: cut. Back: drag back', 'Switch by direction'], ['camera', 'Change camera', ''], ['pause', 'Pause', '']];
+    const rows = [['move', 'Move and aim', 'Move'], ['pass', 'Pass to the player you point at (hold longer: firmer)', 'Contain: stay in front of him'], ['shoot', 'Shoot (hold longer: harder, higher)', 'Standing tackle (keep holding: harder)'], ['lob', 'Lofted pass or cross (hold longer: further)', 'Slide tackle'], ['through', 'Through ball (hold longer: deeper. With L1: over the top)', 'Bring keeper out'], ['r2', 'Sprint', 'Sprint'], ['l2', 'Shield the ball', 'Jockey'], ['l1', 'Send a runner', 'Switch player'], ['r1', 'Close control (with shoot: finesse)', 'Second man presses'], ['skill', 'Flick forward: knock past. Sideways: cut. Back: drag back', 'Switch by direction'], ['camera', 'Change camera', ''], ['pause', 'Pause', '']];
     this.show(`<h2>Controls</h2><div class="controls"><span></span><h3>With the ball</h3><h3>Without it</h3>${rows.map(([k, a, d]) => `<div>${g(k)}</div><div>${a}</div><div>${d}</div>`).join('')}</div>`, [{ label: 'Back', go: back }], true, back);
   }
   interval(m, full) {
@@ -133,6 +133,7 @@ export class UI {
     x.strokeStyle = 'rgba(244,236,216,.4)'; x.lineWidth = 2; x.strokeRect(14, 14, W - 28, H - 28); x.beginPath(); x.moveTo(W / 2, 14); x.lineTo(W / 2, H - 14); x.stroke();
     for (const s of [-1, 1]) x.strokeRect(X(s * HALF_L), Z(-20.16), X(-s * 16.5) - X(0), Z(20.16) - Z(-20.16));
     for (const p of m.players) { if (p.off) continue; x.beginPath(); x.arc(X(p.x), Z(p.z), 8, 0, 7); x.fillStyle = this.kits[p.team].shirt; x.fill(); x.lineWidth = p === me ? 5 : 2; x.strokeStyle = p === me ? '#ffe066' : 'rgba(255,255,255,.75)'; x.stroke(); }
+    const spot = m.users[0]?.spot; if (spot) { x.beginPath(); x.arc(X(spot.x), Z(spot.z), 10, 0, 7); x.lineWidth = 4; x.strokeStyle = '#7fe3ff'; x.stroke(); }
     x.beginPath(); x.arc(X(m.ball.x), Z(m.ball.z), 5.5, 0, 7); x.fillStyle = '#fff'; x.fill(); x.lineWidth = 2; x.strokeStyle = '#000'; x.stroke();
   }
 }

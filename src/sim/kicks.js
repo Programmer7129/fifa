@@ -7,7 +7,7 @@ const SHOTS = new Set(['shot', 'finesse', 'chip']);
 /** Start a kick. The ball leaves after a short wind-up, once it is within reach of the foot. */
 export function startKick(m, p, act) {
   if (p.pending || m.owner !== p) return;
-  const shot = SHOTS.has(act.type), wait = p.hands ? 0.14 : shot ? 0.15 : act.type === 'lob' ? 0.1 : 0.07;
+  const shot = SHOTS.has(act.type), wait = p.hands ? 0.14 : shot ? 0.15 : (act.type === 'lob' ? 0.09 : 0.06) + 0.05 * act.power; // a bigger swing takes longer
   const b = m.ball, side = (b.x - p.x) * -Math.sin(p.dir) + (b.z - p.z) * Math.cos(p.dir); // + = right foot
   const foot = shot ? (side < -0.22 ? 'L' : 'R') : side < -0.06 ? 'L' : 'R';
   const thrown = m.phase === 'restart' && m.restart.type === 'throwin';
@@ -34,36 +34,98 @@ export function laneBlock(m, team, x0, z0, x1, z1) {
   return sum;
 }
 
-/**
- * The team-mate the stick is pointing at. Direction decides; how long the button was held only
- * separates men standing on nearly the same line (a longer hold finds the further one).
- */
-export function pickTarget(m, p, dx, dz, kind, hold = 0.15) {
+/** What the bar means, 0..1: metres a lofted ball carries, and which man you meant. */
+export const lobReach = (P) => 11 + 47 * P;
+const passReach = (P) => 6 + 36 * P;
+
+/** The team-mate you mean: the one the stick points at, and of men on a similar line the one that suits the power. */
+export function pickTarget(m, p, dx, dz, kind, P = 0.3) {
   const throwIn = m.phase === 'restart' && m.restart.type === 'throwin';
   const max = throwIn ? 24 : kind === 'pass' ? 46 : 62, dir = m.teams[p.team].dir, line = m.offsideOn ? m.offsideLine(p.team) : 99;
-  const want = 9 + hold * 45, l = hyp(dx, dz) || 1; let best = null, bs = 1e9;
+  const want = kind === 'lob' ? lobReach(P) : passReach(P), per = (kind === 'lob' ? 0.6 : 0.45), l = hyp(dx, dz) || 1; let best = null, bs = 1e9;
   for (const q of m.active(p.team)) {
     if (q === p) continue;
     const ex = q.x + q.vx * 0.3 - p.x, ez = q.z + q.vz * 0.3 - p.z, d = hyp(ex, ez);
-    if (d < 2 || d > max) continue;
+    if (d < 2 || d > max || (kind === 'lob' && d < 7)) continue;
     const ang = Math.acos(clamp((ex * dx + ez * dz) / (d * l), -1, 1)) * 57.3;
     if (ang > (d < 8 ? 65 : 48)) continue;
-    let s = ang + Math.abs(d - want) * 0.22 + (q.role === 'GK' ? 14 : 0);
-    if (q.x * dir > line + 0.4) s += kind === 'through' ? 14 : 6;
-    if (kind === 'through') s -= q.runT > 0 ? 9 : q.role === 'FW' ? 4 : 0;
+    let s = ang + Math.abs(d - want) * per + (q.role === 'GK' ? 14 : 0);
+    if (q.x * dir > line + 0.4) s += 6;
     if (s < bs) { bs = s; best = q; }
   }
   return best;
 }
 
+/** Seconds for a man to cover d metres from a speed of v0 along the way, given his top speed. */
+export function runTime(d, v0, top) {
+  let t = d / top + 0.2; const k = 0.42;
+  for (let i = 0; i < 5; i++) t = (d + (top - v0) * k * (1 - Math.exp(-t / k))) / top;
+  return t;
+}
+
 /**
- * How much of the distance a pass gets. Normally all of it: power is worked out for you.
- * Only a really light tap at someone far away falls short, and he has to come and get it.
+ * A through ball goes to a place, not to a man. Look at every runner, send him on towards goal, and
+ * take the one whose patch of grass the stick points at. Then weight the ball so that both get there together.
+ */
+export function pickThrough(m, p, dx, dz, P = 0.3, only = null) {
+  const dir = m.teams[p.team].dir, b = m.ball, line = m.offsideOn ? m.offsideLine(p.team) : 99, a = Math.atan2(dz, dx);
+  let best = null, bs = 1e9;
+  for (const q of only ? [only] : m.active(p.team)) {
+    if (q === p || q.role === 'GK') continue;
+    const d0 = hyp(q.x - b.x, q.z - b.z); if (!only && (d0 < 3 || d0 > 45)) continue;
+    // mostly at the goal, bent the way you are pointing; out wide he goes down the line rather than off the pitch
+    let hx = dir * 0.85 + Math.cos(a) * 0.5, hz = Math.sin(a) * 0.5 - (q.z / HALF_W) * 0.22; const h = hyp(hx, hz) || 1; hx /= h; hz /= h;
+    const top = (6.2 + q.pace * 3.2) * TUNE.sprint * m.teams[q.team].level.pace, v0 = Math.max(0, q.vx * hx + q.vz * hz);
+    let x, z, t, D, va = 6;
+    const at = (run) => {
+      x = q.x + hx * run; z = clamp(q.z + hz * run, -HALF_W + 1.5, HALF_W - 1.5);
+      const end = Math.max(q.x * dir, HALF_L - (Math.abs(z) < 18 ? 10 : 4)); x = clamp(x * dir, -HALF_L + 3, end) * dir; // not all the way to the keeper
+      if (!only) { const pa = Math.atan2(z - b.z, x - b.x), turn = clamp(wrap(a - pa), -0.3, 0.3) * 0.4, r = hyp(x - b.x, z - b.z); x = clamp(b.x + Math.cos(pa + turn) * r, -HALF_L + 3, HALF_L - 4); z = clamp(b.z + Math.sin(pa + turn) * r, -HALF_W + 1.5, HALF_W - 1.5); }
+      D = hyp(x - b.x, z - b.z); t = runTime(hyp(x - q.x, z - q.z), v0, top);
+    };
+    // how far on would he meet a ball that has slowed to his own pace? That is the natural weight: less and it is
+    // nearer his feet and firmer, more and it is further into the space for him to chase
+    let lo = 2, hi = 24; for (let i = 0; i < 6; i++) { const run = (lo + hi) / 2; at(run); if (rollSolve(D, top * 0.92).t > t) lo = run; else hi = run; }
+    at(clamp(lo * (0.5 + 1.1 * P), 3.5, 28));
+    lo = 2.5; hi = 10.5; for (let i = 0; i < 7; i++) { va = (lo + hi) / 2; const k = rollSolve(D, va); if (k.t > t && k.v0 < 28) lo = va; else hi = va; }
+    const off = Math.abs(wrap(Math.atan2(z - b.z, x - b.x) - a)) * 57.3; if (!only && off > 50) continue;
+    const s = off + laneBlock(m, p.team, b.x, b.z, x, z) * 5 + (q.x * dir > line + 0.3 ? 25 : 0) - (q.runT > 0 ? 6 : 0) - (q.role === 'FW' ? 4 : 0) + Math.max(0, (b.x - x) * dir) * 1.5;
+    if (s < bs) { bs = s; best = { q, x, z, hx, hz, va, t, D }; }
+  }
+  return best;
+}
+
+/** Seconds by which the runner beats the nearest opponent (the keeper too) to where a through ball is going. */
+export function headStart(m, team, plan) {
+  let s = 9;
+  for (const o of m.teams[1 - team].players) {
+    if (o.off) continue;
+    const dx = plan.x - o.x, dz = plan.z - o.z, d = hyp(dx, dz), top = 6.2 + o.pace * 3.2;
+    s = Math.min(s, runTime(Math.max(0, d - 0.8), Math.max(0, (o.vx * dx + o.vz * dz) / (d || 1)), top) + 0.15 - plan.t);
+  }
+  return s;
+}
+
+/** Where a lofted ball comes down: at your man, pulled short or pushed beyond him by how long you held it. */
+export function aimLob(m, p, dx, dz, P, q) {
+  const b = m.ball, l = hyp(dx, dz) || 1, dir = m.teams[p.team].dir, gx = m.goalX(p.team);
+  if (!q) return { x: b.x + (dx / l) * lobReach(P), z: b.z + (dz / l) * lobReach(P), D: lobReach(P), over: 0, cross: false };
+  const D = hyp(q.x - b.x, q.z - b.z), cross = Math.abs(b.z) > 13 && b.x * dir > 24 && hyp(gx - q.x, q.z) < 22, free = 1 - 0.55 * TUNE.passAssist;
+  const extra = clamp((lobReach(P) - D) * free, cross ? -4 : -8, cross ? 5 : 11), t = 0.9 + D * 0.03;
+  const x = q.x + q.vx * t * 0.7 + (cross ? dir * 0.8 : 0), z = q.z + q.vz * t * 0.7, r = hyp(x - b.x, z - b.z) || 1;
+  return { x: x + ((x - b.x) / r) * extra, z: z + ((z - b.z) / r) * extra, D, over: P - (D - 11) / 47, cross };
+}
+
+/**
+ * A ground pass always has enough on it to get there. The exception is a really light tap at someone far away,
+ * which dies on the way so that he has to come and get it.
  */
 export function reachOf(d, hold) {
-  const need = clamp((d - 14) / 30, 0, 1) * 0.1 * TUNE.tapShort;
-  return hold >= need ? 1 : lerp(0.55, 0.9, hold / need);
+  const need = 0.03 + clamp((d - 8) / 26, 0, 1) * 0.11 * TUNE.tapShort;
+  return hold >= need ? 1 : lerp(0.55, 0.92, hold / need);
 }
+/** How fast it should still be going when it gets to him: a stroked pass, a firm one, or one fizzed at him. */
+export const passPace = (P) => 2.8 + 10.6 * P ** 0.72;
 
 function launch(m, p, k, info, power, header) {
   const b = m.ball;
@@ -96,48 +158,52 @@ export function performKick(m, p, act, header = false) {
     return launch(m, p, lobSolve(b, b.x + Math.cos(a) * d, b.z + Math.sin(a) * d, 0.3, 0.72, 20), {}, 0.8, header);
   }
 
-  const q = act.target && !act.target.off ? act.target : pickTarget(m, p, dx, dz, type, hold);
+  const lofted = type === 'lob' || act.lofted || (p.hands && type === 'through');
+  const plan = type === 'through' && !p.hands ? pickThrough(m, p, dx, dz, power, act.target && !act.target.off ? act.target : null) || pickThrough(m, p, dx, dz, power) : null;
+  const q = plan ? plan.q : act.target && !act.target.off ? act.target : pickTarget(m, p, dx, dz, type === 'pass' ? 'pass' : 'lob', power);
   const sigma = 0.02 * loose * (1.6 - p.pass), a0 = r.gauss() * sigma;
   const spun = (x, z) => [b.x + (x - b.x) * Math.cos(a0) - (z - b.z) * Math.sin(a0), b.z + (x - b.x) * Math.sin(a0) + (z - b.z) * Math.cos(a0)];
   const inside = (x, z) => [clamp(x, -HALF_L + 1, HALF_L - 1), clamp(z, -HALF_W + 0.8, HALF_W - 0.8)];
 
-  if (type === 'lob' || (p.hands && type === 'through')) {
-    const cross = restart === 'corner' || (Math.abs(b.z) > 13 && b.x * dir > 24 && (!q || hyp(gx - q.x, q.z) < 22));
-    const D = q ? hyp(q.x - b.x, q.z - b.z) : 12 + power * 34;
-    const angle = restart === 'throwin' ? 0.5 : cross ? 0.46 : clamp(0.86 - D * 0.007, 0.5, 0.8), back = cross ? 8 : 26, drop = q ? (cross ? 1.7 : 0.6) : 0.2;
-    let x, z, t = 1.3;
-    if (q) for (let i = 0; i < 3; i++) { x = q.x + q.vx * Math.min(t, 1.6) * 0.75 + (cross ? dir * 0.8 : 0); z = q.z + q.vz * Math.min(t, 1.6) * 0.75; t = lobSolve(b, x, z, drop, angle, back).t; }
-    else { x = b.x + dx * D; z = b.z + dz * D; }
-    if (q && human && !restart) { const f = reachOf(D, hold); x = lerp(b.x, x, f); z = lerp(b.z, z, f); }
+  if (lofted) {
+    let x, z, angle, back = 26, drop = q ? 0.6 : 0.2, cross = false;
+    if (plan) { ({ x, z } = plan); angle = 0.62; back = 40; drop = 0.3; [x, z] = [lerp(b.x, x, 0.86), lerp(b.z, z, 0.86)]; } // over the top: drops short of him and sits up
+    else if (human && !restart) {
+      const L = aimLob(m, p, dx, dz, power, q); ({ x, z, cross } = L);
+      angle = clamp((cross ? 0.5 : 0.86 - L.D * 0.007) - L.over * 0.45, 0.33, 0.95); // floated when you hold back, driven when you lean on it
+    } else {
+      cross = restart === 'corner' || (Math.abs(b.z) > 13 && b.x * dir > 24 && (!q || hyp(gx - q.x, q.z) < 22));
+      const D = q ? hyp(q.x - b.x, q.z - b.z) : lobReach(power); angle = restart === 'throwin' ? 0.5 : cross ? 0.46 : clamp(0.86 - D * 0.007, 0.5, 0.8); let t = 1.3;
+      if (q) for (let i = 0; i < 3; i++) { x = q.x + q.vx * Math.min(t, 1.6) * 0.75 + (cross ? dir * 0.8 : 0); z = q.z + q.vz * Math.min(t, 1.6) * 0.75; t = lobSolve(b, x, z, 0.6, angle, 20).t; }
+      else { x = b.x + dx * D; z = b.z + dz * D; }
+      if (q && human && restart !== 'throwin') { const e = clamp((lobReach(power) - D) * 0.3, -4, 6), g = hyp(x - b.x, z - b.z) || 1; x += ((x - b.x) / g) * e; z += ((z - b.z) / g) * e; }
+    }
+    if (cross) { back = 8; drop = 1.7; }
     const cap = restart === 'throwin' ? 24 : 70, d = hyp(x - b.x, z - b.z); if (d > cap) { x = lerp(b.x, x, cap / d); z = lerp(b.z, z, cap / d); }
     const s = d * sigma * 0.9; [x, z] = inside(x + r.gauss() * s, z + r.gauss() * s);
-    return launch(m, p, lobSolve(b, x, z, drop, angle, back), { receiver: q, pass: !!q }, 0.6, header);
+    return launch(m, p, lobSolve(b, x, z, drop, angle, back), { receiver: q, pass: !!q, lead: plan ? { x: plan.x, z: plan.z } : null, land: { x, z } }, 0.45 + power * 0.4, header);
   }
 
   // along the ground
   let x, z, va = 2;
-  if (q) {
-    const D = hyp(q.x - b.x, q.z - b.z), zip = TUNE.passSpeed * (human ? 1 : 1.05); let t = 0.6;
-    if (type === 'through') {
-      // roll it into the space he is running to: mostly towards goal, bent by the stick
-      let hx = dir * 0.75 + dx * 0.55, hz = dz * 0.55 - Math.sign(q.z) * 0.05; const h = hyp(hx, hz) || 1; hx /= h; hz /= h;
-      const want = 5 + (human ? clamp(hold / 0.5, 0, 1) : 0.35) * 11; va = 3.6 * zip;
-      let run = want; for (let i = 0; i < 4; i++) { [x, z] = inside(q.x + hx * run, q.z + hz * run); x = clamp(x, -HALF_L + 4, HALF_L - 5); t = rollSolve(hyp(x - b.x, z - b.z), va).t; run = clamp(Math.min(want, 1 + t * 8), 4, 18); }
-      q.runT = 2.2;
-    } else {
-      va = (8 + Math.min(D, 30) * 0.05 + (human ? clamp(hold / 0.45, 0, 1) * 3 : 1)) * zip;
-      for (let i = 0; i < 4; i++) { const k = Math.min(t, 1.1) * 0.9; x = q.x + q.vx * k; z = q.z + q.vz * k; t = rollSolve(hyp(x - b.x, z - b.z), va).t; }
-      if (human && !restart) { const f = reachOf(D, hold); if (f < 1) { x = lerp(b.x, x, f); z = lerp(b.z, z, f); va = 0.4; } }
+  if (plan) { ({ x, z, va } = plan); va *= TUNE.passSpeed; q.runT = 2.2; } else if (q) {
+    const D = hyp(q.x - b.x, q.z - b.z); let t = 0.6;
+    va = (human ? passPace(power) : 5.6) * TUNE.passSpeed;
+    for (let i = 0; i < 4; i++) { const k = Math.min(t, 1.1) * 0.9; x = q.x + q.vx * k; z = q.z + q.vz * k; t = rollSolve(hyp(x - b.x, z - b.z), va).t; }
+    if (human && !restart) {
+      // aim a touch to one side of him and it goes to that side
+      const pa = Math.atan2(z - b.z, x - b.x), side = clamp(wrap(Math.atan2(dz, dx) - pa), -0.35, 0.35) * (0.55 - 0.3 * TUNE.passAssist), g = hyp(x - b.x, z - b.z); x = b.x + Math.cos(pa + side) * g; z = b.z + Math.sin(pa + side) * g;
+      const f = reachOf(D, hold); if (f < 1) { x = lerp(b.x, x, f); z = lerp(b.z, z, f); va = 0.4; }
     }
-  } else { const d = 10 + power * 26; x = b.x + dx * d; z = b.z + dz * d; }
+  } else { const d = 8 + power * 30; x = b.x + dx * d; z = b.z + dz * d; }
   [x, z] = inside(...spun(x, z));
-  const d = hyp(x - b.x, z - b.z) || 1, info = { receiver: q, pass: !!q, lead: q && type === 'through' ? { x, z } : null };
+  const d = hyp(x - b.x, z - b.z) || 1, info = { receiver: q, pass: !!q, lead: plan ? { x, z } : null };
   if (p.hands || header) { // roll it out, or nod it down
     const k = lobSolve(b, x, z, 0.3, restart === 'throwin' ? 0.3 : 0.14, 0), c = Math.min(1, (header ? 13 : 24) / hyp(k.vx, k.vz));
     k.vx *= c; k.vz *= c; return launch(m, p, k, info, 0.35, header);
   }
-  const v = clamp(rollSolve(d, va).v0 * (1 + r.gauss() * 0.02 * loose), 3.5, 30);
-  launch(m, p, { vx: ((x - b.x) / d) * v, vy: d > 26 ? 1.1 : 0, vz: ((z - b.z) / d) * v }, info, clamp(v / 32, 0.25, 0.8), header);
+  const v = clamp(rollSolve(d, va).v0 * (1 + r.gauss() * 0.02 * loose), 3, 32);
+  launch(m, p, { vx: ((x - b.x) / d) * v, vy: 0, vz: ((z - b.z) / d) * v }, info, clamp(v / 30, 0.2, 0.85), header);
 }
 
 /**
